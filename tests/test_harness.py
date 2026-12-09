@@ -813,11 +813,20 @@ def test_pets_hatch_from_history_the_same_way_every_time():
     grid = pets._grid(pets.SPECIES[one["species"]], one["seed"])
     assert all(row == row[::-1] for row in grid), "the body is mirror-symmetric"
     rows = pets.pixels(one)
-    assert len(rows) == len(pets.SPECIES["bot"]) + pets.PAD and len(rows[0]) == 16
-    hat_colour = pets.HAT_COLOURS["y"]
-    assert any(hat_colour in row for row in rows[:pets.PAD + 2]), "a shipper wears its crown"
-    assert len(pets.big(rows).plain.splitlines()[0]) == 32
-    assert len(pets.small(rows).plain.splitlines()) == (len(rows) + 1) // 2
+    assert len(rows[0]) == 32 and len(rows) == 2 * (len(pets.SPECIES["bot"]) + pets.PAD) + 3
+    crown = pets.HAT_COLOURS["y"]
+    assert sum(row.count(crown) for row in rows[:2 * pets.PAD + 2]) >= 6, "it wears its crown"
+    art = pets.render(rows).plain.splitlines()
+    assert len(art) == (len(rows) + 1) // 2 and len(art[0]) == 32
+    up = pets.pixels(one, lift=2)
+    shade = pets._mix(pets.C.bg, pets.C.text, 0.16)
+    ground = [y for y, row in enumerate(rows) if shade in row]
+    assert ground and ground == [y for y, row in enumerate(up) if shade in row], ground
+    assert up[ground[0]].count(shade) < rows[ground[0]].count(shade), "smaller in the air"
+    assert up != rows, "a hop moves it"
+    assert pets.pixels(one, blink=True) != rows, "a blink closes its eyes"
+    assert pets.scale2x([[1, 0], [0, 0]]) == [[1, 1, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0],
+                                              [0, 0, 0, 0]], pets.scale2x([[1, 0], [0, 0]])
 
 
 def test_a_pet_gets_hungry_grows_and_answers():

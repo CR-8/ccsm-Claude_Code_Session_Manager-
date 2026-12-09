@@ -245,14 +245,16 @@ def line_gauge(ratio: float, width: int, label: str = "", colour: str | None = N
     return head + Text("━" * lit, colour) + Text("─" * (room - lit), C.faint)
 
 
-def sparkline(data, width: int | None = None, colour: str | None = None) -> Text:
-    """terminui Sparkline: one row, each value a nine-level bar, scaled to the peak."""
+def sparkline(data, width: int | None = None, colour: str | None = None,
+              top: int = 8) -> Text:
+    """terminui Sparkline: one row, each value a nine-level bar, scaled to the peak.
+    `top` below 8 keeps the tallest bar off the row above, for lists packed tight."""
     colour = colour or C.accent
     values = list(data)[-width:] if width else list(data)
     peak = max(values, default=0)
     if not peak:
         return Text(" " * len(values))
-    return Text("".join(BARS[max(1, round(v / peak * 8))] if v else " " for v in values),
+    return Text("".join(BARS[max(1, round(v / peak * top))] if v else " " for v in values),
                 colour)
 
 
@@ -265,6 +267,32 @@ def table(header: list, rows: list, title: str | None = None) -> Table:
         out.add_column(name)
     for row in rows:
         out.add_row(*row)
+    return out
+
+
+# 3 x 5 pixel digits, drawn with half-blocks so they need nothing but block elements
+FONT = {"0": "111101101101111", "1": "010110010010111", "2": "111001111100111",
+        "3": "111001111001111", "4": "101101111001001", "5": "111100111001111",
+        "6": "111100111101111", "7": "111001010010010", "8": "111101111101111",
+        "9": "111101111001111", "%": "101001010100101", " ": "000000000000000"}
+
+
+def bignum(text: str, colour: str | None = None) -> Text:
+    """A number three rows tall, in pixels - like the pet, it renders in any font that
+    has block elements."""
+    colour = colour or C.text
+    rows = [[] for _ in range(6)]                 # 5 pixel rows, padded to 6
+    for ch in text:
+        glyph = FONT.get(ch, FONT[" "])
+        for y in range(5):
+            rows[y] += [colour if b == "1" else None for b in glyph[y * 3:y * 3 + 3]] + [None]
+        rows[5] += [None] * 4
+    out = Text()
+    for upper, lower in zip(rows[::2], rows[1::2]):
+        for a, b in zip(upper, lower):
+            out += Text("█", a) if a and b else Text("▀", a) if a else \
+                Text("▄", b) if b else Text(" ")
+        out += "\n"
     return out
 
 

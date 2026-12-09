@@ -30,7 +30,7 @@ from textual.app import App, ComposeResult, SuspendNotSupported, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
-from textual.widgets import Collapsible, Digits, Markdown, OptionList, Static, TextArea
+from textual.widgets import Collapsible, Markdown, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
 from . import __version__, agents as ag, auth, gitops, pet as pets
@@ -40,8 +40,9 @@ from .credentials import _write_private
 from .profiles import ccsm_home, mask_email, slugify
 from .switcher import SwitchError, ccsm_lock
 from .threads import ThreadStore, project_root
-from .ui import (KEYS, THEMES, C, Ask, Chip, Composer, Keys, Pick, age, bracket, chart, chip,
-                 colour as parse_colour, custom_themes, elapsed, gauge, glyph, level, line_gauge, meter,
+from .ui import (KEYS, THEMES, C, Ask, Chip, Composer, Keys, Pick, age, bignum, bracket, chart,
+                 chip,
+                 colour as parse_colour, custom_themes, elapsed, glyph, level, line_gauge, meter,
                  save_theme, si, spaced, sparkline, swatch, table, textual_theme, theme_values,
                  themes_dir)
 from .usage import clock
@@ -200,7 +201,8 @@ class Harness(App):
     CollapsibleTitle { color: $c-muted; padding: 0; }
     CollapsibleTitle:hover { color: $foreground; background: $background; }
     .tool { color: $c-muted; padding-left: 2; }
-    #home { height: auto; padding: 2 0 1 0; }
+    #home { height: auto; padding: 1 0 1 0; }
+    #greeting { width: 1fr; height: auto; padding: 1 0 0 2; }
     .hero { height: auto; }
     #starters { height: auto; margin-top: 1; }
     #starters Chip { width: auto; border: round $c-line; padding: 0 1; margin-right: 1;
@@ -212,9 +214,8 @@ class Harness(App):
     .rooms { height: auto; }
     .room { width: 1fr; height: auto; border: round $c-line; padding: 0 1; margin: 1 1 0 0;
              border-title-color: $c-muted; border-subtitle-color: $c-faint; }
-    .bignum { height: 3; }
-    .bignum Digits { width: auto; color: $foreground; }
-    .bignum Static { width: auto; padding: 1 0 0 1; color: $c-muted; }
+    .bignum { height: 3; margin: 1 0; }
+    .bignum Static { width: auto; padding-right: 2; }
     Ask, Pick, Keys, PetScreen { align: center middle; background: $background 70%; }
     .petbox { width: 92; }
     #pet-left { width: 38; height: auto; }
@@ -226,8 +227,8 @@ class Harness(App):
     #pet-actions Chip:hover { color: $foreground; }
     #homepet { height: auto; }
     #homepet Chip { width: auto; }
-    .bubble { width: auto; max-width: 64; height: auto; border: round $c-line; padding: 0 1;
-              margin: 1 0 0 2; color: $c-muted; }
+    .bubble { width: auto; max-width: 70; height: auto; border: round $c-line; padding: 0 1;
+              margin-top: 1; color: $c-muted; }
     #petline { height: 1; padding: 0 1; margin-top: 1; }
     #petline:hover { background: $c-raised; }
     .modal { width: 76; height: auto; max-height: 85%; border: round $accent 60%;
@@ -345,7 +346,7 @@ class Harness(App):
     def compose(self) -> ComposeResult:
         with Horizontal():
             with Vertical(id="side"):
-                yield Chip(Text("✳  ", C.accent) + Text(spaced("ccsm"), f"bold {C.text}")
+                yield Chip(Text("▚  ", C.accent) + Text(spaced("ccsm"), f"bold {C.text}")
                            + Text(f"   v{__version__}", C.faint), id="brand",
                            action="app.shortcuts")
                 yield Chip(id="workspace", action="app.pick_project")
@@ -455,7 +456,7 @@ class Harness(App):
             mark = {"error": "✕ ", "stopped": "■ ", "reverted": "↺ "}.get(last, "")
             text += Text((mark + age(t.updated)).rjust(9), C.err if last == "error" else C.muted)
         if t.workspace:
-            text += Text(f"\n  ⎇ {t.branch}", C.faint)
+            text += Text(f"\n  on {t.branch}", C.faint)
         return text
 
     def refresh_agents(self) -> None:
@@ -469,9 +470,10 @@ class Harness(App):
                                                  C.text if self.installed[a.id] else C.faint)
             state = ("this thread" if mine else "ready" if a.chat else "launch only") \
                 if self.installed[a.id] else "not installed"
-            if series.get(a.id) and self.installed[a.id]:
-                label += Text(" ") + sparkline(series[a.id], 12, glyph(a.id)[1]) + Text("   ")
-                label += Text("●" if mine else " ", C.accent)
+            if self.installed[a.id] and sum(1 for v in series.get(a.id, ()) if v) >= 2:
+                label += sparkline(series[a.id], 7, glyph(a.id)[1], top=6) + \
+                    Text(f"{si(sum(series[a.id])):>7}", C.faint) + Text(" ●" if mine else "  ",
+                                                                        C.accent)
             else:
                 label += Text(state.rjust(16), C.accent if mine else C.faint)
             box.add_option(Option(label, id=a.id, disabled=not self.installed[a.id]))
@@ -489,16 +491,22 @@ class Harness(App):
         return self.accounts_of(self.agent)
 
     def _account_label(self, p, live, windows, bound=None) -> Text:
+        """One line per account; the live one and this thread's open up with a meter
+        per usage window, so five accounts still leave room for the threads."""
         active = live is not None and live.id == p.id
-        text = Text("● " if active else "○ ", C.ok if active else C.faint)
-        text += Text(p.name, f"bold {C.text}" if active else C.text)
-        if p.plan:
-            text += Text(f" {p.plan}", C.muted)
-        if active:
-            text += Text("  ") + chip("live", C.bg, C.ok)
-        if bound is not None and bound.id == p.id:
-            text += Text("  ") + chip("this thread", C.bg, C.accent)
-        text += Text(f"\n  {mask_email(p.email)}", C.faint)
+        mine = bound is not None and bound.id == p.id
+        name = p.name + (f" {p.plan}" if p.plan else "")
+        text = Text("● " if active else "◆ " if mine else "○ ",
+                    C.ok if active else C.accent if mine else C.faint)
+        text += Text(f"{name[:20]:<21}", f"bold {C.text}" if active or mine else C.text)
+        left = room(windows)
+        if left is not None:
+            text += meter(left, 8) + Text(f"{left:4.0f}%", level(left))
+        if not (active or mine):
+            return text
+        tags = ("live" if active else "") + (" · this thread" if mine else "")
+        text += Text(f"\n  {mask_email(p.email)}", C.faint) + Text(f"  {tags.strip(' ·')}",
+                                                                   C.muted)
         for w in windows:
             reset = w.get("resets_at") and w["resets_at"] <= time.time()
             left = 100.0 if reset else max(0.0, 100.0 - w["used"])
@@ -540,8 +548,8 @@ class Harness(App):
     def refresh_bars(self) -> None:
         t, a = self.thread, self.agent
         g, colour = glyph(a.id)
-        where = f"⎇ {t.branch} (worktree)" if t.workspace else \
-            (f"⎇ {t.branch}" if t.branch else "no git")
+        where = f"on {t.branch} (worktree)" if t.workspace else \
+            (f"on {t.branch}" if t.branch else "no git")
         title = Text(t.title if t.turns else "New thread", f"bold {C.text}") + "\n"
         sub = Text(f"{g} {a.name}", colour) + Text(f" · {t.model or self.default_label(a)}",
                                                    C.muted)
@@ -589,7 +597,7 @@ class Harness(App):
         self.query_one("#workspace", Chip).update(
             Text("▣ ", C.accent) + Text(os.path.basename(self.project) or self.project,
                                       f"bold {C.text}")
-            + Text(f"  {where}", C.faint) + Text("  ⇅", C.muted))
+            + Text(f"  {where}", C.faint) + Text("  ▾", C.muted))
         self.refresh_hints()
 
     def hint(self, message: str, seconds: float = 2.5) -> None:
@@ -668,29 +676,30 @@ class Harness(App):
         live = bound or (acc.live_owner() if acc else None)
         line = Text(os.path.basename(self.project), C.muted)
         if t.branch:
-            line += Text(f" · ⎇ {t.branch}", C.faint)
+            line += Text(f" on {t.branch}", C.faint)
         line += Text(" · ", C.faint) + Text(f"{g} {a.name}", colour)
         if live:
             line += Text(f" as {live.name}", C.muted)
         line += Text(f" · {MODE_SHORT[t.mode]}", C.muted)
+        greeting = [Static(Text("What are we building?", f"bold {C.text}"), classes="hero"),
+                    Static(line, classes="hero")]
         if self.pet:
             pets.tick(self.pet)
             say = pets.lines(self.pet, self.pet_history(), self.agent_names())
+            greeting.append(Static(Text(f"{self.pet['name']}: ", f"bold {C.accent}")
+                                   + Text(say[self.frame % len(say)], C.muted),
+                                   classes="bubble"))
+        greeting.append(Horizontal(*[Chip(label, action=f"app.starter({i})")
+                                     for i, (label, _) in enumerate(STARTERS)], id="starters"))
+        if self.pet:            # the pet on the left, the greeting beside it
             hero = Horizontal(Chip(self.pet_small(), id="homepet-sprite", action="app.pet"),
-                              Static(Text(f"{self.pet['name']}: ", f"bold {C.accent}")
-                                     + Text(say[self.frame % len(say)], C.muted),
-                                     classes="bubble"), id="homepet")
+                              Vertical(*greeting, id="greeting"), id="homepet")
         else:
-            hero = Static(Text("✳", f"bold {C.accent}"), classes="hero")
-        home = Vertical(
-            hero,
-            Static(Text("\nWhat are we building?", f"bold {C.text}"), classes="hero"),
-            Static(line, classes="hero"),
-            Horizontal(*[Chip(label, action=f"app.starter({i})")
-                         for i, (label, _) in enumerate(STARTERS)], id="starters"),
-            *self.overview(),
-            id="home")
-        await self.log_view.mount(home)
+            hero = Vertical(Static(Text("▚", f"bold {C.accent}"), classes="hero"), *greeting,
+                            id="greeting")
+        self.log_view.anchor(False)         # home reads from the top; a turn re-anchors
+        await self.log_view.mount(Vertical(hero, *self.overview(), id="home"))
+        self.log_view.scroll_home(animate=False)
 
     def hourly(self, hours: int = 24):
         """(every thread, {agent: tokens per hour, oldest first}, turns) for the last day."""
@@ -753,9 +762,9 @@ class Harness(App):
             if left is None:
                 kids.append(Static(Text("\nno reading yet\n", C.muted)))
             else:
-                kids.append(Horizontal(Digits(f"{left:.0f}"), Static("% left"),
+                kids.append(Horizontal(Static(bignum(f"{left:.0f}%", level(left))),
+                                       Static(Text("left in the\ntightest window", C.muted)),
                                        classes="bignum"))
-                kids.append(Static(gauge(left / 100, 32, f"{left:.0f}% left", level(left))))
                 lines = []
                 for w in windows:
                     w_left = room([w])
@@ -994,6 +1003,7 @@ class Harness(App):
         if thread is self.thread:
             for home in self.query("#home"):
                 await home.remove()
+            self.log_view.anchor()
         turn = thread.start(text)
         self.prefs.update(agent=thread.agent, mode=thread.mode)
         self._save_prefs()
@@ -1554,9 +1564,8 @@ class Harness(App):
         return pets.history(list(every.values()))
 
     def pet_small(self) -> Text:
-        bob = self.frame % 2
-        art = pets.small(pets.pixels(self.pet, blink=self.frame % 7 == 0))
-        return Text("\n" * bob) + art + Text("\n" * (1 - bob))
+        return pets.render(pets.pixels(self.pet, blink=self.frame % 7 == 0,
+                                       mood_now=pets.mood(self.pet), lift=self.frame % 2))
 
     def action_pet(self) -> None:
         if self.modal():
