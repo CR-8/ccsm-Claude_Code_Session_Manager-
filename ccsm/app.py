@@ -25,7 +25,7 @@ from pathlib import Path
 from rich.console import Group
 from rich.syntax import Syntax
 from rich.text import Text
-from textual import on, work
+from textual import events, on, work
 from textual.app import App, ComposeResult, SuspendNotSupported, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -226,7 +226,8 @@ class Harness(App):
     #pet-actions Chip { width: auto; margin-right: 2; color: $c-muted; }
     #pet-actions Chip:hover { color: $foreground; }
     #homepet { height: auto; }
-    #homepet Chip { width: auto; }
+    #homepet-sprite, #pet-sprite { width: 36; height: 16; }
+    #homepet-sprite { margin-left: 1; }
     .bubble { width: auto; max-width: 70; height: auto; border: round $c-line; padding: 0 1;
               margin-top: 1; color: $c-muted; }
     #petline { height: 1; padding: 0 1; margin-top: 1; }
@@ -416,7 +417,7 @@ class Harness(App):
         self.refresh_hints()
         self.frame += 1
         for home in self.query("#homepet-sprite"):     # the pet on the home view bobs
-            home.update(self.pet_small())
+            self.paint_pet(home)
 
     # -- sidebar
 
@@ -692,13 +693,15 @@ class Harness(App):
         greeting.append(Horizontal(*[Chip(label, action=f"app.starter({i})")
                                      for i, (label, _) in enumerate(STARTERS)], id="starters"))
         if self.pet:            # the pet on the left, the greeting beside it
-            hero = Horizontal(Chip(self.pet_small(), id="homepet-sprite", action="app.pet"),
+            hero = Horizontal(pets.sprite("homepet-sprite"),
                               Vertical(*greeting, id="greeting"), id="homepet")
         else:
             hero = Vertical(Static(Text("▚", f"bold {C.accent}"), classes="hero"), *greeting,
                             id="greeting")
         self.log_view.anchor(False)         # home reads from the top; a turn re-anchors
         await self.log_view.mount(Vertical(hero, *self.overview(), id="home"))
+        for sprite in self.query("#homepet-sprite"):
+            self.paint_pet(sprite)
         self.log_view.scroll_home(animate=False)
 
     def hourly(self, hours: int = 24):
@@ -1563,9 +1566,14 @@ class Harness(App):
             every[self.thread.id] = self.thread
         return pets.history(list(every.values()))
 
-    def pet_small(self) -> Text:
-        return pets.render(pets.pixels(self.pet, blink=self.frame % 7 == 0,
-                                       mood_now=pets.mood(self.pet), lift=self.frame % 2))
+    @on(events.Click, "#homepet-sprite")
+    def pet_clicked(self) -> None:
+        self.action_pet()
+
+    def paint_pet(self, widget) -> None:
+        pets.show(widget, pets.pixels(self.pet, blink=self.frame % 7 == 0,
+                                      mood_now=pets.mood(self.pet), lift=self.frame % 2,
+                                      size=pets.size_for(widget)))
 
     def action_pet(self) -> None:
         if self.modal():

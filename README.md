@@ -138,6 +138,10 @@ often things break give it traits and a hat. It gains XP from every finished tur
 hungry and sleepy over time, and lives at the bottom of the sidebar and on the new-thread
 screen. In its screen: `f` feed · `p` pat · `g` play · `t` talk · `r` rename · `h` hatch a
 new one from your history as it is now.
+The pet is drawn at 128 x 128 real pixels in terminals with Kitty graphics or Sixel
+(Ghostty, Kitty, WezTerm, Windows Terminal 1.22+) once the optional extra is installed:
+`pip install "ccsm[pixels]"` (or `pip install "textual-image[textual]"`). Without it, or
+in other terminals, it is drawn as 32 x 32 half-block text.
 
 **Models** are shown by their real ids (`claude-opus-5-5`, `gpt-6-luna`…). "Default" shows
 the model a default turn actually runs: as the agent last reported it, else from the

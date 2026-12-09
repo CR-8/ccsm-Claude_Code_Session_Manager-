@@ -813,7 +813,7 @@ def test_pets_hatch_from_history_the_same_way_every_time():
     grid = pets._grid(pets.SPECIES[one["species"]], one["seed"])
     assert all(row == row[::-1] for row in grid), "the body is mirror-symmetric"
     rows = pets.pixels(one)
-    assert len(rows[0]) == 32 and len(rows) == 2 * (len(pets.SPECIES["bot"]) + pets.PAD) + 3
+    assert len(rows[0]) == 32 and len(rows) == 32, "square, 32 x 32 as text"
     crown = pets.HAT_COLOURS["y"]
     assert sum(row.count(crown) for row in rows[:2 * pets.PAD + 2]) >= 6, "it wears its crown"
     art = pets.render(rows).plain.splitlines()
@@ -825,6 +825,13 @@ def test_pets_hatch_from_history_the_same_way_every_time():
     assert up[ground[0]].count(shade) < rows[ground[0]].count(shade), "smaller in the air"
     assert up != rows, "a hop moves it"
     assert pets.pixels(one, blink=True) != rows, "a blink closes its eyes"
+    hi = pets.pixels(one, size=128)
+    assert len(hi) == 128 and all(len(r) == 128 for r in hi), "128 x 128 for real pixels"
+    assert sum(c is not None for r in hi for c in r) > 8 * sum(c is not None for r in rows for c in r), \
+        "the big sprite is the same pet at 4x"
+    img = pets.image(hi)
+    assert img.size == (128, 128) and img.getpixel((0, 0))[3] == 0, "see-through corners"
+    assert len(pets.egg(one, crack=True, size=128)) == 128
     assert pets.scale2x([[1, 0], [0, 0]]) == [[1, 1, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0],
                                               [0, 0, 0, 0]], pets.scale2x([[1, 0], [0, 0]])
 

@@ -28,6 +28,15 @@ from .credentials import _write_private
 from .profiles import ccsm_home
 from .ui import C, Ask, Chip, bracket, chip, line_gauge, meter
 
+# Real pixels where the terminal can show them (Kitty graphics, Sixel) through the
+# optional textual-image package; half-block text everywhere else. Its terminal query
+# has to happen before the app starts, which importing it here does.
+try:
+    import textual_image.renderable  # noqa: F401
+    from textual_image.widget import Image as PixelImage
+except Exception:           # not installed, or a terminal it cannot ask
+    PixelImage = None
+
 # Left halves, mirrored to 16 wide. ' ' empty, '#' body, '?' body or empty, '+' body or
 # outline, 'E' eye, 'C' cheek - the random cells come from the pet's seed, so every
 # history grows a slightly different silhouette of its species.
@@ -160,14 +169,16 @@ def _grid(mask: list, seed: int, outline: bool = True) -> list:
     return g
 
 
-def _outline(g: list) -> None:
-    """Empty cells touching anything drawn become outline (-1)."""
+def _outline(g: list, thick: int = 1) -> None:
+    """Empty cells touching anything drawn become outline (-1), `thick` rings deep."""
     h, w = len(g), len(g[0])
-    for y in range(h):
-        for x in range(w):
-            if g[y][x] == 0 and any(0 <= y + dy < h and 0 <= x + dx < w and g[y + dy][x + dx] not in
-                                    (0, -1) for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0))):
-                g[y][x] = -1
+    for ring in range(thick):
+        solid = (0,) if ring else (0, -1)
+        marks = [(y, x) for y in range(h) for x in range(w) if g[y][x] == 0 and any(
+            0 <= y + dy < h and 0 <= x + dx < w and g[y + dy][x + dx] not in solid
+            for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)))]
+        for y, x in marks:
+            g[y][x] = -1
 
 
 def scale2x(g: list) -> list:
@@ -200,16 +211,39 @@ def _with_hat(g: list, hat: str | None) -> None:
                 g[y][col + j] = "hat:" + ch
 
 
-def pixels(pet: dict, blink: bool = False, mood_now: str = "content", lift: int = 0) -> list:
-    """The pet as rows of colours (None = see-through), 32 wide. `lift` raises it off the
-    ground by that many pixels; its shadow stays and shrinks."""
+_FRAMES: dict = {}
+
+
+def _scaled(base: list, size: int) -> list:
+    """16-wide kinds doubled with Scale2x until `size` wide, plus ground below - square."""
+    g = base
+    while len(g[0]) < size:
+        g = scale2x(g)
+    return g + [[0] * size for _ in range(size - len(g))]
+
+
+def pixels(pet: dict, blink: bool = False, mood_now: str = "content", lift: int = 0,
+           size: int = 32) -> list:
+    """The pet as a size x size grid of colours (None = see-through). size is 32 for
+    half-block text, 128 for a real image. `lift` raises it off the ground (in 32-grid
+    pixels); its shadow stays and shrinks."""
+    key = (pet["seed"], pet["hue"], pet["species"], pet.get("hat"), blink, mood_now, lift,
+           size, C.bg, C.text)
+    if key not in _FRAMES:
+        if len(_FRAMES) > 64:
+            _FRAMES.clear()
+        _FRAMES[key] = _draw(pet, blink, mood_now, lift, size)
+    return _FRAMES[key]
+
+
+def _draw(pet: dict, blink: bool, mood_now: str, lift: int, size: int) -> list:
+    k = max(1, size // 32)                                 # pixels per 32-grid pixel
     base = _grid(SPECIES[pet["species"]], pet["seed"], outline=False)
     _with_hat(base, pet.get("hat"))
-    g = scale2x(base)
-    g += [[0] * len(g[0]) for _ in range(3)]               # room for the ground and a hop
+    g = _scaled(base, size)
     if lift:
-        g = g[lift:] + [[0] * len(g[0]) for _ in range(lift)]
-    _outline(g)
+        g = g[lift * k:] + [[0] * size for _ in range(lift * k)]
+    _outline(g, thick=max(1, k // 2))
     h, w, hue = len(g), len(g[0]), pet["hue"]
     drawn = [y for y, row in enumerate(g) if any(v in (BODY, EYE, CHEEK) for v in row)]
     top, bottom = drawn[0], drawn[-1]
@@ -217,9 +251,13 @@ def pixels(pet: dict, blink: bool = False, mood_now: str = "content", lift: int 
     eye_bottom = max((y for y, _ in eyes), default=top)
     belly = pet["species"] != "bot"
     line = _hex(hue, 0.2, 0.45)
+    near = range(1, k + 1)
 
     def kind(y, x):
         return g[y][x] if 0 <= y < h and 0 <= x < w else 0
+
+    def open_(y, x):
+        return kind(y, x) in (0, -1)
 
     out = [[None] * w for _ in range(h)]
     for y in range(h):
@@ -231,17 +269,17 @@ def pixels(pet: dict, blink: bool = False, mood_now: str = "content", lift: int 
                 out[y][x] = line
             elif isinstance(v, str):                       # hat
                 colour = HAT_COLOURS[v[-1]]
-                rim = kind(y - 1, x) in (0, -1) or kind(y, x - 1) in (0, -1)
+                rim = any(open_(y - d, x) or open_(y, x - d) for d in near)
                 out[y][x] = _mix(colour, "#ffffff", 0.35) if rim else colour
             elif v == EYE:
-                lid = blink and kind(y + 1, x) == EYE      # all but the eye's last row
-                glint = kind(y - 1, x) != EYE and kind(y, x - 1) != EYE
+                lid = blink and kind(y + k, x) == EYE       # all but the eye's last rows
+                glint = kind(y - k, x) != EYE and kind(y, x - k) != EYE
                 out[y][x] = None if lid else "#ffffff" if glint and not blink else "#141414"
             else:
                 light = 0.76 - 0.30 * (y - top) / max(1, bottom - top)
-                if kind(y - 1, x) in (0, -1) or kind(y, x - 1) in (0, -1):
+                if any(open_(y - d, x) or open_(y, x - d) for d in near):
                     light += 0.09                          # rim light, top left
-                elif kind(y + 1, x) in (0, -1) or kind(y, x + 1) in (0, -1):
+                elif any(open_(y + d, x) or open_(y, x + d) for d in near):
                     light -= 0.10                          # shade, bottom right
                 sat = 0.58
                 if belly and ((x - w / 2 + 0.5) / (w * 0.2)) ** 2 + \
@@ -250,49 +288,66 @@ def pixels(pet: dict, blink: bool = False, mood_now: str = "content", lift: int 
                     light, sat = light + 0.1, sat - 0.2    # lighter belly
                 body = _hex(hue, light, sat)
                 if v == CHEEK:
-                    soft = any(kind(y + dy, x + dx) != CHEEK
+                    soft = any(kind(y + dy * d, x + dx * d) != CHEEK for d in near
                                for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)))
-                    body = _mix(body, "#ff8fa3", 0.45 if soft else 0.8)
+                    body = _mix(body, "#ff7a9a", 0.6 if soft else 0.88)
                 out[y][x] = body
             if v == EYE and out[y][x] is None:             # a closed lid is skin
                 out[y][x] = _hex(hue, 0.76 - 0.30 * (y - top) / max(1, bottom - top))
 
-    # a mouth under the eyes, shaped by mood
+    # a mouth under the eyes, shaped by mood, in k x k blocks
     if eyes:
-        row, cx = eye_bottom + 3, w // 2
+        row, cx = eye_bottom + 3 * k, w // 2
         shape = {"happy": [(0, -2), (1, -1), (1, 0), (0, 1)],
                  "grumpy": [(1, -2), (0, -1), (0, 0), (1, 1)],
                  "hungry": [(0, -1), (0, 0), (1, -1), (1, 0)]}.get(mood_now,
                                                                   [(0, -1), (0, 0)])
         for dy, dx in shape:
-            if kind(row + dy, cx + dx) == BODY:
-                out[row + dy][cx + dx] = _hex(hue, 0.18, 0.4)
+            for yy in range(row + dy * k, row + dy * k + k):
+                for xx in range(cx + dx * k, cx + dx * k + k):
+                    if kind(yy, xx) == BODY:
+                        out[yy][xx] = _hex(hue, 0.18, 0.4)
 
     # its shadow on the ground, smaller when it is in the air
-    ground = min(h - 1, bottom + 2 + lift)                 # below its outline
+    ground = min(h - 1, bottom + 2 * k + lift * k)
     half = int(w * (0.30 if lift else 0.36))
     shade = _mix(C.bg, C.text, 0.16)
-    for x in range(w // 2 - half, w // 2 + half):
-        if out[ground][x] is None:
-            out[ground][x] = shade
+    for y in range(ground, min(h, ground + max(1, k // 2))):
+        for x in range(w // 2 - half, w // 2 + half):
+            if out[y][x] is None:
+                out[y][x] = shade
     return out
 
 
-def egg(pet: dict, crack: bool = False, tilt: int = 0) -> list:
+def egg(pet: dict, crack: bool = False, tilt: int = 0, size: int = 32) -> list:
     """The egg it hatches from: cream, spotted in the pet's colour, lit like the pet."""
+    key = ("egg", pet["seed"], pet["hue"], crack, tilt, size, C.bg, C.text)
+    if key not in _FRAMES:
+        _FRAMES[key] = _egg(pet, crack, tilt, size)
+    return _FRAMES[key]
+
+
+def _egg(pet: dict, crack: bool, tilt: int, size: int) -> list:
+    k = max(1, size // 32)
     base = _grid(EGG, pet["seed"], outline=False)
     rnd = random.Random(pet["seed"] + 1)
     for _ in range(6):
         y, x = rnd.randrange(PAD + 3, PAD + 10), rnd.randrange(4, 12)
         if base[y][x] == BODY:
             base[y][x] = CHEEK                              # a spot
-    g = scale2x(base) + [[0] * 32 for _ in range(2)]
+    g = _scaled(base, size)
     if tilt:
-        g = [row[tilt:] + [0] * tilt if tilt > 0 else [0] * -tilt + row[:tilt] for row in g]
-    _outline(g)
+        t = tilt * k
+        g = [row[t:] + [0] * t if t > 0 else [0] * -t + row[:t] for row in g]
+    _outline(g, thick=max(1, k // 2))
     h, w = len(g), len(g[0])
     drawn = [y for y, row in enumerate(g) if any(v > 0 for v in row)]
     top, bottom = drawn[0], drawn[-1]
+    near = range(1, k + 1)
+
+    def open_(y, x):
+        return not (0 <= y < h and 0 <= x < w) or g[y][x] in (0, -1)
+
     out = [[None] * w for _ in range(h)]
     for y in range(h):
         for x in range(w):
@@ -301,23 +356,50 @@ def egg(pet: dict, crack: bool = False, tilt: int = 0) -> list:
                 out[y][x] = _hex(0.11, 0.3, 0.2)
             elif v:
                 light = 0.9 - 0.18 * (y - top) / max(1, bottom - top)
-                if 0 <= y - 1 and g[y - 1][x] in (0, -1) or g[y][x - 1] in (0, -1):
+                if any(open_(y - d, x) or open_(y, x - d) for d in near):
                     light += 0.05
-                elif x + 1 < w and g[y][x + 1] in (0, -1):
+                elif any(open_(y, x + d) for d in near):
                     light -= 0.08
                 out[y][x] = _hex(pet["hue"], 0.62, 0.55) if v == CHEEK else \
                     _hex(0.11, light, 0.45)
     if crack:
         y0 = top + (bottom - top) // 2
-        for x in range(6, 26):
-            y = y0 + (0, -1, 0, 1)[x % 4]
-            if out[y][x] and g[y][x] != -1:
-                out[y][x] = "#3a2f25"
+        for x in range(6 * k, 26 * k):
+            y = y0 + (0, -1, 0, 1)[(x // k) % 4] * k
+            for yy in range(y, y + k):
+                if out[yy][x] and g[yy][x] != -1:
+                    out[yy][x] = "#3a2f25"
     shade = _mix(C.bg, C.text, 0.16)
-    for x in range(w // 2 - 9, w // 2 + 9):
-        if out[bottom + 2][x] is None:
-            out[bottom + 2][x] = shade
+    for y in range(min(h - 1, bottom + 2 * k), min(h, bottom + 2 * k + max(1, k // 2))):
+        for x in range(w // 2 - 9 * k, w // 2 + 9 * k):
+            if out[y][x] is None:
+                out[y][x] = shade
     return out
+
+
+def sprite(widget_id: str):
+    """A widget the pet can be drawn into: an image when real pixels are possible."""
+    return PixelImage(id=widget_id) if PixelImage else Static(id=widget_id)
+
+
+def size_for(widget) -> int:
+    return 128 if PixelImage and isinstance(widget, PixelImage) else 32
+
+
+def show(widget, rows: list, indent: int = 0) -> None:
+    if PixelImage and isinstance(widget, PixelImage):
+        widget.image = image(rows)
+    else:
+        widget.update(render(rows, indent))
+
+
+def image(rows: list):
+    """The grid as a Pillow image, for terminals that can show real pixels."""
+    from PIL import Image
+    img = Image.new("RGBA", (len(rows[0]), len(rows)), (0, 0, 0, 0))
+    img.putdata([(int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16), 255) if c else (0, 0, 0, 0)
+                 for row in rows for c in row])
+    return img
 
 
 def render(rows: list, indent: int = 0) -> Text:
@@ -485,7 +567,7 @@ class PetScreen(ModalScreen):
             with Horizontal():
                 with Vertical(id="pet-left"):
                     yield Static(id="pet-fx")
-                    yield Static(id="pet-sprite")
+                    yield sprite("pet-sprite")
                 yield Static(id="pet-info")
             yield Static(id="pet-say")
             with Horizontal(id="pet-actions"):
@@ -519,18 +601,19 @@ class PetScreen(ModalScreen):
         f = self.frame
         if self.hatch_at is not None and f - self.hatch_at < 14:
             n = f - self.hatch_at
-            art = render(egg(self.pet, crack=n >= 9, tilt=(0, 1, 0, -1)[n % 4]), indent=3)
+            widget = self.query_one("#pet-sprite")
+            show(widget, egg(self.pet, crack=n >= 9, tilt=(0, 1, 0, -1)[n % 4],
+                             size=size_for(widget)), indent=3)
             if n == 13:
                 self.hatch_at = None
                 self.say(f"Hi! I'm {self.pet['name']}. I hatched from "
                          f"{self.h['turns']} turns of your chat history.", "✦ ✧ ✦ ✧")
-            self.query_one("#pet-sprite", Static).update(art)
             return
         sleepy = mood(self.pet) == "sleepy"
         hop = 0 if sleepy else (0, 1, 2, 1)[f % 4]
-        rows = pixels(self.pet, blink=sleepy or f % 14 == 0, mood_now=mood(self.pet), lift=hop)
-        art = render(rows, indent=3)
-        self.query_one("#pet-sprite", Static).update(art)
+        widget = self.query_one("#pet-sprite")
+        show(widget, pixels(self.pet, blink=sleepy or f % 14 == 0, mood_now=mood(self.pet),
+                            lift=hop, size=size_for(widget)), indent=3)
         fx = self.fx if self.fx_left else ("z  z" if sleepy else "")
         drift = " " * (10 + (f % 3) + (6 - self.fx_left))
         self.query_one("#pet-fx", Static).update(Text(drift + fx, C.accent))
