@@ -1014,9 +1014,7 @@ class Harness(App):
         if last is not None and last.status == "reverted":
             prompt = ("(Note: the user reverted the files to how they were before your "
                       "previous turn.)\n\n" + prompt)
-        if thread.handoff and thread.turns:
-            prompt = ("You are taking over a conversation another coding agent started. "
-                      "Transcript so far:\n\n" + thread.transcript() + "\n\n---\n\n" + prompt)
+        handoff = thread.handoff and bool(thread.turns)
         thread.handoff = False
         if thread is self.thread:
             for home in self.query("#home"):
@@ -1032,11 +1030,15 @@ class Harness(App):
         if thread is self.thread:
             await self.show_turn_head(turn)
         self.refresh_side()
-        self.run_turn(thread, turn, agent, prompt)
+        self.run_turn(thread, turn, agent, prompt, handoff)
 
     @work(thread=True)
-    def run_turn(self, thread, turn, agent, prompt) -> None:
+    def run_turn(self, thread, turn, agent, prompt, handoff=False) -> None:
         n = len(thread.turns)
+        if handoff:     # compacting a long thread takes a moment, so not on the UI thread
+            prompt = ("You are taking over a conversation another coding agent started. "
+                      "Transcript so far:\n\n" + thread.transcript(upto=n - 1)
+                      + "\n\n---\n\n" + prompt)
         try:
             turn.before = gitops.checkpoint(thread.cwd, f"{thread.id}/{n}-before")
         except gitops.GitError:

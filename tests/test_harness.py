@@ -1216,6 +1216,60 @@ def test_ruledrop_dashboard_browses_installs_and_edits():
     assert seen["after"] == [], seen
 
 
+def test_a_handoff_carries_a_long_thread_compacted_not_cut():
+    from ccsm import app, compact as cp
+    from ccsm.threads import Thread, Turn
+
+    t = Thread(id="c1", project="/p", agent="claude")
+    first = Turn("Add a CSV export in src/reports/export.py and never load all rows into "
+                 "memory", "claude", None, "supervised")
+    first.events.append(["text", "Plan: stream rows through csv.writer, MAX_BATCH=500 a batch."])
+    t.turns.append(first)
+    for i in range(40):
+        turn = Turn(f"step {i}: carry on", "claude", None, "supervised")
+        turn.events += [["text", f"Turn {i}. " + "I ran the whole test suite again and "
+                                 "every single test passed cleanly. " * 12],
+                        ["tool", "Bash pytest -q"]]
+        t.turns.append(turn)
+    t.turns[20].events.append(["error", "TypeError: 'NoneType' object is not iterable"])
+    full, carried = t.transcript(limit=10 ** 9), t.transcript()
+    assert "src/reports/export.py" not in full[-12000:], "a tail cut would lose it"
+    assert len(carried) < len(full) / 2, (len(carried), len(full))
+    for fact in ("src/reports/export.py", "MAX_BATCH", "500", "memory", "TypeError",
+                 "step 39: carry on"):
+        assert fact in carried, fact
+    assert "step 39" not in t.transcript(upto=40)
+    c = cp.compact(t, ratio=0.3)
+    assert c.tokens_out <= 0.35 * c.tokens_in, c.ratio
+    assert cp.unpack(cp.pack(c.text)) == c.text
+
+    # in the harness: /compact, then the next message carries what came before, once
+    repo = git_repo("handoff")
+    script = ("import sys,json;p=sys.stdin.read();print(json.dumps({'type':'item.completed',"
+              "'item':{'type':'agent_message','text':p}}))")       # answers with its prompt
+    fake = ag.Agent("fake", "Fake", sys.executable, chat=["-c", script], fmt="codex")
+    saved = ag.BUILTIN
+    ag.BUILTIN = [fake]
+
+    async def scenario(h, pilot):
+        h.composer.value = "remember src/a.py"
+        await pilot.press("enter")
+        await wait_idle(h, pilot)
+        await h.action_compact()
+        h.composer.value = "what next"
+        await pilot.press("enter")
+        await wait_idle(h, pilot)
+        return h.thread
+
+    try:
+        _, thread = drive(lambda: app.Harness(cwd=repo), scenario)
+    finally:
+        ag.BUILTIN = saved
+    got = "".join(v for k, v in thread.turns[1].events if k == "text")
+    assert got.startswith("You are taking over") and "remember src/a.py" in got, got
+    assert got.count("what next") == 1, got
+
+
 if __name__ == "__main__":
     import shutil
 

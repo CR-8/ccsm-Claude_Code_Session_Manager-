@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .compact import compact, segments
 from .credentials import _write_private
 from .profiles import ccsm_home
 
@@ -91,14 +92,22 @@ class Thread:
         self.updated = time.time()
         return turn
 
-    def transcript(self, limit: int = 12000) -> str:
-        """The conversation as plain text, newest kept when it is too long."""
+    def transcript(self, limit: int = 12000, upto: int | None = None) -> str:
+        """The conversation (its first `upto` turns) as plain text; past `limit`
+        characters, compacted towards it (ccsm.compact) rather than cut."""
         parts = []
-        for turn in self.turns:
+        for turn in self.turns[:upto]:
             reply = "".join(v for k, v in turn.events if k == "text").strip()
             parts.append(f"User: {turn.prompt}\n\nAssistant ({turn.agent}): {reply}")
         text = "\n\n---\n\n".join(parts)
-        return text if len(text) <= limit else "…" + text[-limit:]
+        if len(text) <= limit:
+            return text
+        n = len(parts)
+        # ponytail: no hard cap - your messages stay near whole, so a huge thread can
+        # still run past `limit`; an LLM-written summary is the upgrade if that bites
+        kept = compact([s for s in segments(self) if s.turn < n], ratio=limit / len(text))
+        return ("(Compacted to its key words, in order. Each part starts [turn, who]; "
+                "tools are the agent's tool calls.)\n\n" + kept.text)
 
     def context(self) -> int:
         for turn in reversed(self.turns):

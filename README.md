@@ -123,6 +123,15 @@ agent's own UI · `y` copy reply · `u` undo turn · `r` redo · `d` diff · `w`
 Code; `/compact` keeps the thread and starts a fresh agent session that carries the
 conversation. Undo and rewind keep what they replaced, so `/redo` brings it back.
 
+**Handing a thread over.** `/compact`, switching agent, and rewinding the conversation all
+start a fresh session, and your next message carries the conversation so far. Up to 12,000 characters go
+across whole. Longer threads are compacted, not cut (`ccsm/compact.py`): your messages stay
+near whole and the latest one whole; paths, names, numbers and errors are always kept;
+repeated paragraphs, long logs and filler words go. `python tools/bench_compact.py` scores
+it against cutting to the tail on 60 generated threads with planted facts. At 15% of the
+words it keeps every path, name, error and constraint, 97% of numbers, 80% of decisions
+and 90% of next steps. Cutting to the tail keeps 17% of errors and 43% of constraints.
+
 **Themes.** `/theme` (or `ctrl+x t`) opens the theme picker; moving the cursor previews
 each one live and `esc` goes back. Built in: `ember` (default), `mono`, `phosphor`, `tide`,
 `crimson`, `notebook` and `paper` (light). Make your own: `/theme new <name>` copies the
@@ -419,7 +428,7 @@ CredentialStore
 
 ```bash
 python tests/test_ccsm.py      # 32 tests · no network · no accounts · no Claude Code
-python tests/test_harness.py   # 32 tests · fake agents and temp git repos · needs textual
+python tests/test_harness.py   # 33 tests · fake agents and temp git repos · needs textual
 python -m pyflakes ccsm tests
 ```
 
@@ -476,8 +485,9 @@ Textual is missing.
   not react to a rate limit or schedule anything.
 - **Gemini resume is unverified.** ccsm passes Gemini's session id to `--resume`; Gemini's
   help only promises `latest` or an index. If it refuses, `/new` starts a fresh session.
-- **Agents don't share context.** Switching agent mid-chat starts that agent's own session;
-  it does not see what the previous agent said.
+- **Agents don't share sessions.** Switching agent mid-chat starts that agent's own
+  session. It gets the conversation as text (compacted when long), not the previous
+  agent's tool results or what it had read.
 
 ## Credits
 
