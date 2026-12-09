@@ -1,11 +1,13 @@
-"""A pet hatched from your chat history.
+"""A pet hatched from how you use Claude Code (and ccsm).
 
-Everything about it comes from what you have done in ccsm: the agent you talk to most
-picks its species, the words you use most name it and seed its colour, when you work and
-how often things break give it traits, and the first trait picks its hat. It is drawn in
-pixels (two cells a pixel, or half-blocks when small), grows from the turns your agents
-finish, gets hungry and sleepy as time passes, and answers when you feed, pat, play with
-or talk to it. One pet per ccsm home, kept in pet.json.
+The pets are 0x72's DungeonTileset II creatures (CC0, https://0x72.itch.io/dungeontileset-ii),
+with their own four-frame idle animations. Which one you get is a seeded draw from your
+Claude Code use: how much you use it sets the odds of a rarer tier, and what you do -
+working at night, running commands, editing files, leaning on the biggest models, hopping
+between projects - tilts the draw toward creatures that suit it; one in sixteen comes out
+shiny. Your ccsm threads add to the same profile and name it. It grows from the turns your
+agents finish, gets hungry and sleepy as time passes, and answers when you feed, pat,
+play with or talk to it. One pet per ccsm home, kept in pet.json.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import random
 import re
 import time
 from collections import Counter
+from pathlib import Path
 
 from rich.text import Text
 from textual.binding import Binding
@@ -37,34 +40,31 @@ try:
 except Exception:           # not installed, or a terminal it cannot ask
     PixelImage = None
 
-# Left halves, mirrored to 16 wide. ' ' empty, '#' body, '?' body or empty, '+' body or
-# outline, 'E' eye, 'C' cheek - the random cells come from the pet's seed, so every
-# history grows a slightly different silhouette of its species.
-SPECIES = {
-    "blob": ["        ", "      ??", "    ????", "   ?####", "  ?#####", "  ##E###",
-             "  ##E###", " ?#C####", " ?######", " ?######", "  ?#####", "   ?????"],
-    "cat": ["  #     ", "  ##    ", "  ###???", " ?######", " ?######", " ##E####",
-            " ##E####", " #C#####", " ?######", "  ######", "  +####?", "  ++  ++"],
-    "bot": ["       #", "       #", "  ######", "  ######", "  #E####", "  #E####",
-            "  ######", "  ##+++#", "   #####", " ?######", "  ######", "   ## ##"],
-    "ghost": ["        ", "     ###", "   #####", "  ######", "  #E####", "  #E####",
-              " ?######", " ?#C####", " ?######", " ?######", " ?######", " ? ?? ??"],
-}
 EGG = ["        ", "     ###", "    ####", "   #####", "   #####", "  ######",
        "  ######", "  ######", "  ######", "   #####", "    ####", "        "]
-PAD = 3                     # rows above the head, for a hat
-SOUNDS = {"blob": "blorp", "cat": "mrrp", "bot": "beep boop", "ghost": "oooo~"}
+PAD = 3                     # rows above the egg
 
-# rows, first column - drawn just above the head; '.' is see-through
-HATS = {"crown": (["y.yy.y", "yyyyyy", "yryyry"], 5),
-        "horns": (["h......h", "hh....hh"], 4),
-        "antenna": (["rr", "gg", "gg"], 7),
-        "nightcap": (["......ww", "...bbbb.", "bbbbbbbb"], 4),
-        "bow": (["pp..pp", ".pppp."], 5)}
-HAT_COLOURS = {"y": "#f5c542", "r": "#e5484d", "h": "#efe7dc", "g": "#9aa0a6",
-               "b": "#5b7bd5", "w": "#f4f4f4", "p": "#ff7eb6"}
-HAT_FOR = {"shipper": "crown", "chaotic": "horns", "polyglot": "antenna",
-           "night owl": "nightcap", "chatty": "bow"}
+_SHEET = json.loads(Path(__file__).with_name("sprites.json").read_text("utf-8"))
+SPRITES = _SHEET["sprites"]
+TIERS = {"common": ["goblin", "imp", "skelet", "zombie", "tiny_zombie", "ice_zombie",
+                    "muddy", "swampy"],
+         "uncommon": ["masked_orc", "orc_warrior", "orc_shaman", "wogol", "chort",
+                      "necromancer"],
+         "rare": ["elf_f", "elf_m", "lizard_f", "lizard_m", "knight_f", "knight_m",
+                  "wizzard_f", "wizzard_m"],
+         "legendary": ["ogre", "big_zombie", "big_demon"]}
+TIER_OF = {name: tier for tier, names in TIERS.items() for name in names}
+# what you do -> who you get: each habit doubles the odds of the creatures that suit it
+AFFINITY = {"night owl": {"zombie", "tiny_zombie", "ice_zombie", "skelet", "necromancer",
+                          "big_zombie"},
+            "terminal": {"goblin", "orc_warrior", "masked_orc", "ogre", "chort"},
+            "builder": {"knight_f", "knight_m", "lizard_f", "lizard_m", "wogol"},
+            "big models": {"wizzard_f", "wizzard_m", "necromancer", "orc_shaman", "big_demon"},
+            "quick models": {"imp", "goblin", "tiny_zombie", "swampy"},
+            "explorer": {"elf_f", "elf_m", "lizard_f", "lizard_m", "muddy"}}
+SOUNDS = {"zombie": "braaains", "skelet": "*rattle*", "imp": "hehehe", "goblin": "nyeh!",
+          "orc": "WAAGH", "elf": "~la la~", "knight": "huzzah!", "wizzard": "*sparkle*",
+          "lizard": "hssss", "demon": "*rumble*", "ogre": "OGRE HAPPY"}
 STOP = set("""this that with from have what your into about there their would could
 should which when then than them they will just like make made only also more some other
 been were does dont didnt cant wont here want need please file files code using used
@@ -72,10 +72,67 @@ thing things onto each every still very really after before while where these th
 being same sure know think look take give work works lets okay yeah""".split())
 
 
-# --- history -> pet -------------------------------------------------------------------
+TIER_COLOURS = {"common": "#9a9a9a", "uncommon": "#5fd3a0", "rare": "#6aa8ff",
+                "legendary": "#f5c542"}
+
+
+def label(pet: dict) -> str:
+    """'wizzard_f' -> 'wizard', the way a person would say it."""
+    name = re.sub(r"_[fm]$", "", pet["species"]).replace("wizzard", "wizard")
+    return name.replace("_", " ")
+
+
+def sound(species: str) -> str:
+    return next((v for k, v in SOUNDS.items() if k in species), "mrrp")
+
+
+# --- what you do ----------------------------------------------------------------------
+
+def claude_usage(home=None, max_files: int = 150, max_lines: int = 60_000) -> dict:
+    """Counts from Claude Code's own session logs (~/.claude/projects/*/*.jsonl): sessions,
+    projects, replies, the models and tools used, and the hours of the day. Reads only."""
+    import os
+    base = Path(home or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+    files = sorted((base / "projects").glob("*/*.jsonl"),
+                   key=lambda f: f.stat().st_mtime, reverse=True)[:max_files]
+    models, tools, hours = Counter(), Counter(), Counter()
+    replies, seen = 0, 0
+    for f in files:
+        try:
+            handle = f.open(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with handle:
+            for line in handle:
+                seen += 1
+                if seen > max_lines:
+                    break
+                if '"assistant"' not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                msg = e.get("message") if isinstance(e, dict) else None
+                if e.get("type") != "assistant" or not isinstance(msg, dict):
+                    continue
+                replies += 1
+                model = msg.get("model") or ""
+                if model and not model.startswith("<"):
+                    models[re.sub(r"-\d.*$", "", model.replace("claude-", ""))] += 1
+                for block in msg.get("content") or []:
+                    if isinstance(block, dict) and block.get("type") == "tool_use":
+                        tools[str(block.get("name"))] += 1
+                stamp = str(e.get("timestamp") or "")
+                if len(stamp) >= 13 and stamp[11:13].isdigit():
+                    hours[int(stamp[11:13])] += 1
+    return {"sessions": len(files), "projects": len({f.parent for f in files}),
+            "replies": replies, "models": dict(models.most_common()),
+            "tools": dict(tools.most_common(12)), "hours": dict(hours)}
+
 
 def history(threads) -> dict:
-    """What a pet is made of: counts from every turn of every thread."""
+    """What a pet is made of from ccsm: counts from every turn of every thread."""
     turns = [t for th in threads for t in th.turns]
     n = len(turns)
     words = Counter(w for t in turns for w in re.findall(r"[a-z][a-z'-]{3,}", t.prompt.lower())
@@ -95,10 +152,30 @@ def history(threads) -> dict:
     }
 
 
-def traits(h: dict) -> list[str]:
+def traits(h: dict, usage: dict | None = None) -> list[str]:
+    usage = usage or {}
     n, out = max(1, h["turns"]), []
-    if h["turns"] >= 4 and h["night"] >= 0.3:
+    hours = usage.get("hours") or {}
+    late = sum(v for k, v in hours.items() if not 5 <= int(k) < 22)
+    if (h["turns"] >= 4 and h["night"] >= 0.3) or \
+            (sum(hours.values()) >= 20 and late >= 0.3 * sum(hours.values())):
         out.append("night owl")
+    tools = usage.get("tools") or {}
+    total = sum(tools.values()) or 1
+    if tools.get("Bash", 0) >= 0.35 * total and total >= 20:
+        out.append("terminal")
+    if sum(tools.get(k, 0) for k in ("Edit", "Write", "MultiEdit")) >= 0.35 * total and \
+            total >= 20:
+        out.append("builder")
+    models = usage.get("models") or {}
+    if models:
+        top = max(models, key=models.get)
+        if top.startswith(("opus", "fable")):
+            out.append("big models")
+        elif top.startswith("haiku"):
+            out.append("quick models")
+    if usage.get("projects", 0) >= 8:
+        out.append("explorer")
     if h["shipped"] >= 5 and h["shipped"] >= 0.4 * n:
         out.append("shipper")
     if (h["errors"] >= 3 and h["errors"] >= 0.2 * n) or (h["full"] >= 3 and h["full"] >= 0.3 * n):
@@ -107,27 +184,45 @@ def traits(h: dict) -> list[str]:
         out.append("polyglot")
     if h["avg_prompt"] >= 240:
         out.append("chatty")
-    if h["plan"] >= 3:
-        out.append("planner")
     return out or ["curious"]
 
 
-def hatch(h: dict, now: float | None = None) -> dict:
-    """A new pet for this history. The same history always hatches the same pet."""
+def tier_odds(volume: int) -> dict:
+    """More use, better odds of a rare draw - never a sure thing."""
+    for limit, odds in ((50, (70, 25, 5, 0)), (500, (45, 35, 17, 3)),
+                        (5000, (25, 35, 30, 10))):
+        if volume < limit:
+            break
+    else:
+        odds = (15, 30, 35, 20)
+    return dict(zip(TIERS, odds))
+
+
+def hatch(h: dict, usage: dict | None = None, now: float | None = None) -> dict:
+    """A pet drawn for this profile. The same use always draws the same pet."""
     now = time.time() if now is None else now
-    key = json.dumps([h["words"], sorted(h["agents"].items()), h["turns"]])
+    usage = usage or {}
+    key = json.dumps([h["words"], sorted(h["agents"].items()), h["turns"],
+                      usage.get("sessions", 0), usage.get("replies", 0) // 100,
+                      sorted((usage.get("models") or {}).items())[:3],
+                      sorted((usage.get("tools") or {}).items())[:3]])
     seed = int(hashlib.sha256(key.encode()).hexdigest()[:12], 16)
     rnd = random.Random(seed)
-    tr = traits(h)
-    top = next(iter(h["agents"]), None)
-    species = "ghost" if "night owl" in tr else {"codex": "bot", "claude": "cat"}.get(
-        top, rnd.choice(sorted(SPECIES)))
+    tr = traits(h, usage)
+    volume = usage.get("replies", 0) + h["turns"] * 5
+    odds = tier_odds(volume)
+    tier = rnd.choices(list(odds), weights=list(odds.values()))[0]
+    names = TIERS[tier]
+    weights = [2 ** sum(name in AFFINITY.get(t, ()) for t in tr) for name in names]
+    species = rnd.choices(names, weights=weights)[0]
     root = re.sub(r"[^a-z]", "", h["words"][0] if h["words"] else
                   rnd.choice(["pixel", "byte", "nibble", "glim", "patch"]))[:4]
     name = (root + rnd.choice(["o", "y", "ix", "bit", "let", "pip", "ling", "sy"])).capitalize()
-    return {"version": 1, "name": name, "species": species, "seed": seed, "hue": rnd.random(),
-            "traits": tr, "hat": next((HAT_FOR[t] for t in tr if t in HAT_FOR), None),
-            "born": now, "from": {k: h[k] for k in ("threads", "turns", "words", "agents")},
+    return {"version": 2, "name": name, "species": species, "tier": tier,
+            "shiny": rnd.random() < 1 / 16, "seed": seed, "hue": rnd.random(), "traits": tr,
+            "born": now, "from": {k: h[k] for k in ("threads", "turns", "words", "agents")}
+            | {"claude replies": usage.get("replies", 0),
+               "claude sessions": usage.get("sessions", 0)},
             "xp": 0, "hunger": 30.0, "happiness": 70.0, "energy": 80.0, "updated": now}
 
 
@@ -199,21 +294,6 @@ def scale2x(g: list) -> list:
     return out
 
 
-def _with_hat(g: list, hat: str | None) -> None:
-    if hat not in HATS:
-        return
-    top = next(y for y, row in enumerate(g) if any(v not in (0, -1) for v in row))
-    rows, col = HATS[hat]
-    for i, pattern in enumerate(rows):
-        y = top - len(rows) + i
-        for j, ch in enumerate(pattern):
-            if ch != "." and y >= 0:
-                g[y][col + j] = "hat:" + ch
-
-
-_FRAMES: dict = {}
-
-
 def _scaled(base: list, size: int) -> list:
     """16-wide kinds doubled with Scale2x until `size` wide, plus ground below - square."""
     g = base
@@ -222,100 +302,56 @@ def _scaled(base: list, size: int) -> list:
     return g + [[0] * size for _ in range(size - len(g))]
 
 
-def pixels(pet: dict, blink: bool = False, mood_now: str = "content", lift: int = 0,
-           size: int = 32) -> list:
-    """The pet as a size x size grid of colours (None = see-through). size is 32 for
-    half-block text, 128 for a real image. `lift` raises it off the ground (in 32-grid
-    pixels); its shadow stays and shrinks."""
-    key = (pet["seed"], pet["hue"], pet["species"], pet.get("hat"), blink, mood_now, lift,
-           size, C.bg, C.text)
+_FRAMES: dict = {}
+
+
+def _shiny(colour: str) -> str:
+    """A shiny's colours: the same light and depth, the hue turned half way round."""
+    r, g, b = (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, l, sat = colorsys.rgb_to_hls(r, g, b)
+    r, g, b = colorsys.hls_to_rgb((h + 0.5) % 1.0, l, sat)
+    return f"#{int(r * 255):02x}{int(g * 255):02x}{int(b * 255):02x}"
+
+
+def pixels(pet: dict, frame: int = 0, lift: int = 0, size: int = 32) -> list:
+    """One frame of the pet as a size x size grid of colours (None = see-through):
+    the sprite at a whole-number scale, standing on the ground with its shadow; `lift`
+    raises it (in 32-grid pixels) and shrinks the shadow."""
+    key = (pet["species"], pet.get("shiny"), frame % 4, lift, size, C.bg, C.text)
     if key not in _FRAMES:
-        if len(_FRAMES) > 64:
+        if len(_FRAMES) > 96:
             _FRAMES.clear()
-        _FRAMES[key] = _draw(pet, blink, mood_now, lift, size)
+        _FRAMES[key] = _draw(pet, frame % 4, lift, size)
     return _FRAMES[key]
 
 
-def _draw(pet: dict, blink: bool, mood_now: str, lift: int, size: int) -> list:
-    k = max(1, size // 32)                                 # pixels per 32-grid pixel
-    base = _grid(SPECIES[pet["species"]], pet["seed"], outline=False)
-    _with_hat(base, pet.get("hat"))
-    g = _scaled(base, size)
-    if lift:
-        g = g[lift * k:] + [[0] * size for _ in range(lift * k)]
-    _outline(g, thick=max(1, k // 2))
-    h, w, hue = len(g), len(g[0]), pet["hue"]
-    drawn = [y for y, row in enumerate(g) if any(v in (BODY, EYE, CHEEK) for v in row)]
-    top, bottom = drawn[0], drawn[-1]
-    eyes = [(y, x) for y in range(h) for x in range(w) if g[y][x] == EYE]
-    eye_bottom = max((y for y, _ in eyes), default=top)
-    belly = pet["species"] != "bot"
-    line = _hex(hue, 0.2, 0.45)
-    near = range(1, k + 1)
-
-    def kind(y, x):
-        return g[y][x] if 0 <= y < h and 0 <= x < w else 0
-
-    def open_(y, x):
-        return kind(y, x) in (0, -1)
-
-    out = [[None] * w for _ in range(h)]
-    for y in range(h):
-        for x in range(w):
-            v = g[y][x]
-            if v == 0:
+def _draw(pet: dict, frame: int, lift: int, size: int) -> list:
+    sheet = SPRITES[pet["species"]]
+    k = max(1, size // 32)
+    scale = sheet["scale"] * k
+    palette = [_shiny(c) for c in sheet["palette"]] if pet.get("shiny") else sheet["palette"]
+    digits = _SHEET["digits"]
+    rows = sheet["frames"][frame]
+    w, h = sheet["w"] * scale, sheet["h"] * scale
+    ground = size - 2 * k                              # feet here, shadow below
+    top, left = ground - h - lift * k, (size - w) // 2
+    out = [[None] * size for _ in range(size)]
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            if ch == " ":
                 continue
-            if v == -1:
-                out[y][x] = line
-            elif isinstance(v, str):                       # hat
-                colour = HAT_COLOURS[v[-1]]
-                rim = any(open_(y - d, x) or open_(y, x - d) for d in near)
-                out[y][x] = _mix(colour, "#ffffff", 0.35) if rim else colour
-            elif v == EYE:
-                lid = blink and kind(y + k, x) == EYE       # all but the eye's last rows
-                glint = kind(y - k, x) != EYE and kind(y, x - k) != EYE
-                out[y][x] = None if lid else "#ffffff" if glint and not blink else "#141414"
-            else:
-                light = 0.76 - 0.30 * (y - top) / max(1, bottom - top)
-                if any(open_(y - d, x) or open_(y, x - d) for d in near):
-                    light += 0.09                          # rim light, top left
-                elif any(open_(y + d, x) or open_(y, x + d) for d in near):
-                    light -= 0.10                          # shade, bottom right
-                sat = 0.58
-                if belly and ((x - w / 2 + 0.5) / (w * 0.2)) ** 2 + \
-                        ((y - (eye_bottom + (bottom - eye_bottom) * 0.6)) /
-                         max(1, (bottom - eye_bottom) * 0.42)) ** 2 <= 1:
-                    light, sat = light + 0.1, sat - 0.2    # lighter belly
-                body = _hex(hue, light, sat)
-                if v == CHEEK:
-                    soft = any(kind(y + dy * d, x + dx * d) != CHEEK for d in near
-                               for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)))
-                    body = _mix(body, "#ff7a9a", 0.6 if soft else 0.88)
-                out[y][x] = body
-            if v == EYE and out[y][x] is None:             # a closed lid is skin
-                out[y][x] = _hex(hue, 0.76 - 0.30 * (y - top) / max(1, bottom - top))
-
-    # a mouth under the eyes, shaped by mood, in k x k blocks
-    if eyes:
-        row, cx = eye_bottom + 3 * k, w // 2
-        shape = {"happy": [(0, -2), (1, -1), (1, 0), (0, 1)],
-                 "grumpy": [(1, -2), (0, -1), (0, 0), (1, 1)],
-                 "hungry": [(0, -1), (0, 0), (1, -1), (1, 0)]}.get(mood_now,
-                                                                  [(0, -1), (0, 0)])
-        for dy, dx in shape:
-            for yy in range(row + dy * k, row + dy * k + k):
-                for xx in range(cx + dx * k, cx + dx * k + k):
-                    if kind(yy, xx) == BODY:
-                        out[yy][xx] = _hex(hue, 0.18, 0.4)
-
-    # its shadow on the ground, smaller when it is in the air
-    ground = min(h - 1, bottom + 2 * k + lift * k)
-    half = int(w * (0.30 if lift else 0.36))
+            colour = palette[digits.index(ch)]
+            for dy in range(scale):
+                for dx in range(scale):
+                    yy, xx = top + y * scale + dy, left + x * scale + dx
+                    if 0 <= yy < size and 0 <= xx < size:
+                        out[yy][xx] = colour
+    half = max(2, w * (35 if lift else 45) // 100)
     shade = _mix(C.bg, C.text, 0.16)
-    for y in range(ground, min(h, ground + max(1, k // 2))):
-        for x in range(w // 2 - half, w // 2 + half):
-            if out[y][x] is None:
-                out[y][x] = shade
+    for yy in range(ground + k // 2, min(size, ground + k // 2 + max(1, k // 2))):
+        for xx in range(size // 2 - half, size // 2 + half):
+            if 0 <= xx < size and out[yy][xx] is None:
+                out[yy][xx] = shade
     return out
 
 
@@ -480,7 +516,7 @@ def pat(pet: dict) -> tuple[str, str]:
     pet["happiness"] += 8
     pet["xp"] += 1
     _clamp(pet)
-    return f"{SOUNDS[pet['species']]}!", "♥  ♥"
+    return f"{sound(pet['species'])}!", "♥  ♥"
 
 
 def play(pet: dict) -> tuple[str, str]:
@@ -539,7 +575,14 @@ def load() -> dict | None:
         pet = json.loads(path().read_text("utf-8"))
     except (OSError, ValueError):
         return None
-    return pet if isinstance(pet, dict) and pet.get("species") in SPECIES else None
+    if not isinstance(pet, dict) or "species" not in pet:
+        return None
+    if pet["species"] not in SPRITES:        # a pet from before the sprites: same name,
+        names = sorted(SPRITES)              # same level, one of the creatures now
+        pet["species"] = names[int(pet.get("seed", 0)) % len(names)]
+        pet["tier"] = TIER_OF[pet["species"]]
+        pet.pop("hat", None)
+    return pet
 
 
 def save(pet: dict) -> None:
@@ -606,14 +649,18 @@ class PetScreen(ModalScreen):
                              size=size_for(widget)), indent=3)
             if n == 13:
                 self.hatch_at = None
-                self.say(f"Hi! I'm {self.pet['name']}. I hatched from "
-                         f"{self.h['turns']} turns of your chat history.", "✦ ✧ ✦ ✧")
+                born = self.pet.get("from", {})
+                self.say(f"Hi! I'm {self.pet['name']}, a {TIER_OF.get(self.pet['species'])} "
+                         f"{label(self.pet)}. I hatched from {born.get('claude replies', 0)} "
+                         f"Claude Code replies and {born.get('turns', 0)} ccsm turns.",
+                         "✦ ✧ ✦ ✧")
+                self.draw()
             return
         sleepy = mood(self.pet) == "sleepy"
-        hop = 0 if sleepy else (0, 1, 2, 1)[f % 4]
+        hop = (0, 1, 2, 1)[f % 4] if self.fx_left and not sleepy else 0
         widget = self.query_one("#pet-sprite")
-        show(widget, pixels(self.pet, blink=sleepy or f % 14 == 0, mood_now=mood(self.pet),
-                            lift=hop, size=size_for(widget)), indent=3)
+        show(widget, pixels(self.pet, frame=0 if sleepy else f, lift=hop,
+                            size=size_for(widget)), indent=3)
         fx = self.fx if self.fx_left else ("z  z" if sleepy else "")
         drift = " " * (10 + (f % 3) + (6 - self.fx_left))
         self.query_one("#pet-fx", Static).update(Text(drift + fx, C.accent))
@@ -623,14 +670,18 @@ class PetScreen(ModalScreen):
         lv = level(p["xp"])
         m = mood(p)
         info = Text(" ".join(p["name"].upper()), f"bold {C.text}") + Text(f"   lv {lv}\n", C.accent)
-        info += Text(f"{p['species']} · {m} {FACES[m]} · born "
+        info += Text(f"{label(p)} · {m} {FACES[m]} · born "
                      f"{time.strftime('%b %d', time.localtime(p['born']))}\n\n", C.muted)
+        tier = p.get("tier") or TIER_OF.get(p["species"], "common")
+        info += chip(tier, C.bg, TIER_COLOURS[tier]) + Text(" ")
+        if p.get("shiny"):
+            info += chip("✦ shiny", C.bg, "#f5c542") + Text(" ")
         for t in p["traits"]:
             info += chip(t, C.bg, C.accent) + Text(" ")
         info += Text("\n\n")
-        for label, value in (("food", 100 - p["hunger"]), ("joy", p["happiness"]),
-                             ("energy", p["energy"])):
-            info += Text(f"{label:<7}", C.muted) + meter(value, 18) + Text(f" {value:3.0f}%\n",
+        for what, value in (("food", 100 - p["hunger"]), ("joy", p["happiness"]),
+                            ("energy", p["energy"])):
+            info += Text(f"{what:<7}", C.muted) + meter(value, 18) + Text(f" {value:3.0f}%\n",
                                                                             C.text)
         lo, hi = xp_for(lv), xp_for(lv + 1)
         info += line_gauge((p["xp"] - lo) / max(1, hi - lo), 26, "xp    ") + \
@@ -674,7 +725,7 @@ class PetScreen(ModalScreen):
         def answered(value: str) -> None:
             if (value or "").lower() == "hatch":
                 self.pet.clear()
-                self.pet.update(hatch(self.h))
+                self.pet.update(hatch(self.h, claude_usage()))
                 save(self.pet)
                 self.hatch_at = self.frame
                 self.say("…something is moving in there.")

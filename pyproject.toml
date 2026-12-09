@@ -21,9 +21,13 @@ classifiers = [
 [project.optional-dependencies]
 # real pixels for the pet (128 x 128) in terminals with Kitty graphics or Sixel
 pixels = ["textual-image[textual]>=0.12"]
+
 [project.scripts]
 ccsm = "ccsm.cli:main"
 ruledrop = "ruledrop.cli:main"
 
 [tool.setuptools]
 packages = ["ccsm", "ruledrop"]
+
+[tool.setuptools.package-data]
+ccsm = ["sprites.json", "decider.bin"]

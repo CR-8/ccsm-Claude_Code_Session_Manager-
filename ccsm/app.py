@@ -1571,20 +1571,25 @@ class Harness(App):
         self.action_pet()
 
     def paint_pet(self, widget) -> None:
-        pets.show(widget, pets.pixels(self.pet, blink=self.frame % 7 == 0,
-                                      mood_now=pets.mood(self.pet), lift=self.frame % 2,
+        pets.show(widget, pets.pixels(self.pet, frame=self.frame,
                                       size=pets.size_for(widget)))
 
     def action_pet(self) -> None:
-        if self.modal():
-            return
+        if not self.modal():
+            self.open_pet()
+
+    @work(thread=True, exclusive=True, group="pet")
+    def open_pet(self) -> None:
+        """Hatching reads Claude Code's logs, so it happens off the UI thread."""
         h = self.pet_history()
         hatching = self.pet is None
         if hatching:
-            self.pet = pets.hatch(h)
+            self.call_from_thread(self.hint, "reading how you use Claude Code…")
+            self.pet = pets.hatch(h, pets.claude_usage())
             pets.save(self.pet)
-        self.push_screen(pets.PetScreen(self.pet, h, self.agent_names(), hatching=hatching),
-                         lambda _: self.refresh_side())
+        self.call_from_thread(self.push_screen,
+                              pets.PetScreen(self.pet, h, self.agent_names(), hatching=hatching),
+                              lambda _: self.refresh_side())
 
     # -- thread actions
 
