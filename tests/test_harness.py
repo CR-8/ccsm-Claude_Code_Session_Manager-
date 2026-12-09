@@ -432,6 +432,145 @@ def test_harness_queues_follow_ups_and_runs_threads_side_by_side():
     assert replies == ["got first", "got second"], replies
 
 
+def test_a_bound_account_runs_in_its_own_home_and_keeps_refreshed_tokens():
+    agent, live, accts = fake_codex("bound")
+    agent.home_env = "FAKE_CODEX_HOME"
+    real = live.parent
+    (real / "config.toml").write_text("model = 'x'\n", encoding="utf-8")
+    (real / "sessions").mkdir()
+    live.write_text(codex_auth("u1", "acct-1", "one@x.com", "tok-1"), encoding="utf-8")
+    one = accts.adopt("one")
+    live.write_text(codex_auth("u2", "acct-2", "two@y.com", "tok-2"), encoding="utf-8")
+    two = accts.adopt("two")
+
+    assert accts.use(two) is None, "the live account needs no home of its own"
+    env = accts.use(one)
+    home = Path(env["FAKE_CODEX_HOME"])
+    assert "tok-1" in (home / "auth.json").read_text("utf-8")
+    assert "tok-2" in live.read_text("utf-8"), "binding must never touch the live sign-in"
+    assert (home / "config.toml").read_text("utf-8") == "model = 'x'\n"
+    (home / "sessions" / "s.jsonl").write_text("{}", encoding="utf-8")
+    assert (real / "sessions" / "s.jsonl").exists(), "sessions must stay shared"
+
+    # The agent refreshes one's token inside its home; settle files it back.
+    (home / "auth.json").write_text(codex_auth("u1", "acct-1", "one@x.com", "tok-1b"),
+                                    encoding="utf-8")
+    later = time.time() + 5
+    os.utime(home / "auth.json", (later, later))
+    assert "refreshed" in (accts.settle(one, env) or "")
+    assert "tok-1b" in json.dumps(accts.stored(one))
+    accts.use(one)
+    assert "tok-1b" in (home / "auth.json").read_text("utf-8"), "the next turn keeps it"
+
+    accts.remove(one)
+    assert not (home / "auth.json").exists(), "a forgotten account leaves no token copy"
+    assert (real / "sessions" / "s.jsonl").exists() and (real / "config.toml").exists()
+
+
+def test_claude_bound_account_gets_its_own_config_dir():
+    from ccsm.accounts import ClaudeAccounts
+    from ccsm.credentials import make_bundle, open_store, read_account
+    from ccsm.profiles import ProfileStore, ccsm_home, runtime_dir
+
+    os.environ["CCSM_HOME"] = str(Path(_TMP) / "claudebind" / "home")
+    runtime = runtime_dir()
+    (runtime / "projects").mkdir(parents=True, exist_ok=True)
+    (runtime / "settings.json").write_text('{"theme":"dark"}', encoding="utf-8")
+
+    def bundle(n):
+        return make_bundle({"claudeAiOauth": {"accessToken": f"tok-{n}", "expiresAt": 1}},
+                           {"accountUuid": f"uuid-{n}", "emailAddress": f"{n}@x.com"})
+    store, profiles = open_store(ccsm_home()), ProfileStore()
+    for n in ("a", "b"):
+        profiles.add(n)
+        store.put(n, bundle(n))
+    profiles.save()
+    store.write_live(runtime, bundle("a"))
+
+    acc = ClaudeAccounts(ag.BUILTIN[0])
+    assert acc.live_owner().id == "a" and acc.use(acc.profiles.get("a")) is None
+    env = acc.use(acc.profiles.get("b"))
+    home = Path(env["CLAUDE_CONFIG_DIR"])
+    assert json.loads((home / ".credentials.json").read_text("utf-8"))[
+        "claudeAiOauth"]["accessToken"] == "tok-b"
+    assert read_account(home)["accountUuid"] == "uuid-b"
+    assert read_account(runtime)["accountUuid"] == "uuid-a", "the live account is untouched"
+    assert (home / "settings.json").read_text("utf-8") == '{"theme":"dark"}'
+    assert (home / "projects").is_dir()
+    assert not any(k.startswith("ANTHROPIC") for k in env)
+
+
+def test_rules_pick_an_account_per_project_and_agent_and_a_thread_binding_wins():
+    from ccsm.accounts import bound_profile, rule_for
+    from ccsm.threads import ThreadStore
+
+    rules = [{"project": "D:/work/*", "agent": "codex", "account": "work"},
+             {"project": "*", "account": "home"}]
+    assert rule_for("D:/work/api", "codex", rules)["account"] == "work"
+    assert rule_for("D:/work/api", "claude", rules)["account"] == "home"
+    assert rule_for("C:/play", "codex", rules)["account"] == "home"
+    assert rule_for("C:/play", "codex", rules[:1]) is None
+
+    agent, live, accts = fake_codex("rules")
+    live.write_text(codex_auth("u1", "acct-1", "one@x.com", "tok-1"), encoding="utf-8")
+    accts.adopt("work")
+    live.write_text(codex_auth("u2", "acct-2", "two@y.com", "tok-2"), encoding="utf-8")
+    accts.adopt("home")
+    thread = ThreadStore().new("D:/work/api", "codex")
+    assert bound_profile(accts, thread, "codex", rules)[0].id == "work"
+    assert bound_profile(accts, thread, "codex", rules)[1] == "rule"
+    thread.accounts["codex"] = "home"
+    assert bound_profile(accts, thread, "codex", rules) == (accts.profiles.get("home"),
+                                                            "thread")
+    thread.accounts["codex"] = "gone"       # a forgotten account falls back to the rule
+    assert bound_profile(accts, thread, "codex", rules)[0].id == "work"
+    assert bound_profile(accts, thread, "codex", []) == (None, None)
+
+
+def test_harness_binds_a_thread_to_an_account_without_switching_the_live_one():
+    from ccsm import app
+    os.environ["CCSM_HOME"] = str(Path(_TMP) / "uibind" / "home")
+    real = Path(_TMP) / "uibind" / "agent"
+    real.mkdir(parents=True)
+    live = real / "auth.json"
+    script = ("import os,sys,json,pathlib;sys.stdin.read();"
+              f"h=os.environ.get('FAKE_HOME') or {str(real)!r};"
+              "t=json.loads(pathlib.Path(h,'auth.json').read_text())['tokens']['access_token'];"
+              "print(json.dumps({'type':'item.completed','item':{'type':'agent_message',"
+              "'text':'as '+t}}))")
+    fake = ag.Agent("fake", "Fake", sys.executable, chat=["-c", script], fmt="codex",
+                    auth_files=[str(live)], ident="codex", home_env="FAKE_HOME")
+    accts = FileAccounts(fake)
+    live.write_text(codex_auth("u1", "acct-1", "one@x.com", "tok-1"), encoding="utf-8")
+    accts.adopt("one")
+    live.write_text(codex_auth("u2", "acct-2", "two@y.com", "tok-2"), encoding="utf-8")
+    accts.adopt("two")
+    repo = Path(_TMP) / "uibind" / "repo"
+    repo.mkdir()
+    saved = ag.BUILTIN
+    ag.BUILTIN = [fake]
+
+    async def scenario(h, pilot):
+        replies = []
+        for command in ("/bind one", "hello", "/unbind", "hello", "/rule one", "hello"):
+            h.composer.value = command
+            await pilot.press("enter")
+            await wait_idle(h, pilot)
+            if command == "/rule one":
+                bar = str(h.query_one("#composerbar").render())
+        for turn in h.thread.turns:
+            replies.append("".join(v for k, v in turn.events if k == "text").strip())
+        return replies, bar
+
+    try:
+        h, (replies, bar) = drive(lambda: app.Harness(cwd=repo), scenario)
+    finally:
+        ag.BUILTIN = saved
+    assert replies == ["as tok-1", "as tok-2", "as tok-1"], replies
+    assert "as one (rule)" in bar, bar
+    assert "tok-2" in live.read_text("utf-8"), "the live account never moved"
+
+
 if __name__ == "__main__":
     import shutil
 

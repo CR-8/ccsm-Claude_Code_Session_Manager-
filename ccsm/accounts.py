@@ -10,19 +10,33 @@ switch is the same shape, smaller:
 
 Redeem is a switch the user asks for: to whichever account has the most of its window
 left, counting a window whose reset time has passed as full. ccsm never does it alone.
+
+Binding runs one thread as a chosen account without touching the live one. Which account
+a turn uses: the thread's own binding, else the first rule in <ccsm home>/rules.json that
+matches the project and agent, else whatever is live. An agent whose sign-in lives in a
+relocatable home (Claude Code: CLAUDE_CONFIG_DIR, Codex: CODEX_HOME) gets one home per
+account under <ccsm home>/homes: every entry of the real home linked back, so sessions,
+settings, plugins and history stay shared, and only the sign-in files are its own. A
+token the agent refreshes there is filed back to ccsm's store after the turn. Agents
+without such a home fall back to switching the live account before the turn.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import shutil
+import stat
 import time
+from pathlib import Path
 
 from . import auth, usage
 from .agents import IDENTITY, Agent, codex_limits
-from .credentials import (BACKUP_SUFFIX, _write_private, account_uuid, bundle_credentials,
-                          clean_env, open_store, read_account)
+from .credentials import (ACCOUNT_KEY, BACKUP_SUFFIX, CONFIG_FILE, CREDENTIALS_FILE,
+                          _write_private, account_uuid, bundle_account, bundle_credentials,
+                          clean_env, config_json_path, credentials_path, make_bundle,
+                          open_store, read_account)
 from .profiles import OK, REVERIFY, Profile, ProfileStore, ccsm_home, runtime_dir, slugify
 from .switcher import SwitchError, adopt, capture, ccsm_lock, owner_of, switch
 
@@ -37,6 +51,57 @@ def _read(paths) -> dict:
         except OSError:
             files[path.name] = None
     return files
+
+
+def _mtime(path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _is_link(path) -> bool:
+    """A symlink, or on Windows a directory junction - removing one never touches its target."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or \
+        getattr(st, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1)
+
+
+def link_shared(real: Path, home: Path, own) -> None:
+    """Give `home` every entry of `real` except the names in `own`, as links back to it.
+
+    Directories become symlinks (junctions on Windows, which need no privilege); files
+    become symlinks, else hard links, else copies. Entries already in `home` are left alone.
+    """
+    home.mkdir(parents=True, exist_ok=True)
+    if not real.is_dir():
+        return
+    for entry in real.iterdir():
+        if any(entry.name.startswith(n) for n in own):
+            continue
+        dest = home / entry.name
+        if dest.exists() or _is_link(dest):
+            continue
+        try:
+            if entry.is_dir():
+                if os.name == "nt":
+                    import _winapi
+                    _winapi.CreateJunction(str(entry), str(dest))
+                else:
+                    os.symlink(entry, dest, target_is_directory=True)
+                continue
+            try:
+                os.symlink(entry, dest)
+            except OSError:
+                os.link(entry, dest)
+        except OSError:
+            try:
+                shutil.copy2(entry, dest)
+            except OSError:
+                pass        # one unreadable entry must not stop the turn
 
 
 class FileAccounts:
@@ -170,9 +235,58 @@ class FileAccounts:
             self.profiles.save()
         return f"{self.agent.name} now runs as {target.name}" + (f" ({note})" if note else "")
 
+    def home(self, profile: Profile) -> Path:
+        return self.profiles.home / "homes" / profile.id
+
+    def use(self, profile: Profile) -> dict | None:
+        """The env for one turn as `profile`. None runs it on the live account."""
+        want = self.who(self.stored(profile))
+        if want is None:
+            raise SwitchError(f"'{profile.id}' has no stored sign-in - add it again")
+        live = self.live_owner()
+        if live is not None and live.id == profile.id:
+            return None
+        if not self.agent.home_env:
+            # No relocatable home: the only way to run as it is to make it the live one.
+            # ponytail: two threads bound to different accounts of such an agent take turns
+            # owning the live sign-in; a turn already running keeps the token it started with.
+            self.switch(profile)
+            return None
+        home = self.home(profile)
+        paths = self.agent.auth_paths(home)
+        link_shared(self.agent.auth_paths()[0].parent, home, {p.name for p in paths})
+        here = self.live(home)
+        slot = self.slots / f"{profile.id}.json"
+        if (self.who(here) or {}).get("uid") != want["uid"] or \
+                _mtime(slot) > max(_mtime(p) for p in paths):
+            for path in paths:
+                text = self.stored(profile)["files"].get(path.name)
+                if text is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    _write_private(path, text)
+        return {**os.environ, self.agent.home_env: str(home)}
+
+    def settle(self, profile: Profile, env: dict | None) -> str | None:
+        """After a bound turn: keep a sign-in the agent refreshed in that account's home."""
+        if not env or not self.agent.home_env:
+            return None
+        home = Path(env[self.agent.home_env])
+        here, stored = self.live(home), self.stored(profile)
+        slot = self.slots / f"{profile.id}.json"
+        if here == stored or (self.who(here) or {}).get("uid") != \
+                (self.who(stored) or {}).get("uid") or \
+                max(_mtime(p) for p in self.agent.auth_paths(home)) <= _mtime(slot):
+            return None
+        with ccsm_lock(self.profiles.home):
+            self._keep(profile, here)
+        return f"kept {profile.name}'s refreshed sign-in"
+
     def remove(self, profile: Profile) -> None:
         """Forget a stored sign-in. The live files are never touched."""
         (self.slots / f"{profile.id}.json").unlink(missing_ok=True)
+        for path in self.agent.auth_paths(self.home(profile)):
+            path.unlink(missing_ok=True)        # its bound home must not keep a token copy
         self.profiles.remove(profile)
         self.profiles.save()
 
@@ -230,9 +344,9 @@ class ClaudeAccounts:
                  "resets_at": found[key].get("resets_at")}
                 for key, label in usage.WINDOWS if isinstance(found.get(key), dict)]
 
-    def record(self, windows: dict) -> None:
-        """File a reading Claude Code streamed during a turn under the live account."""
-        live = read_account(runtime_dir())
+    def record(self, windows: dict, config_dir=None) -> None:
+        """File a reading Claude Code streamed during a turn under the account it ran as."""
+        live = read_account(config_dir or runtime_dir())
         if live and windows:
             usage._file(live["accountUuid"], windows, "stream")
 
@@ -249,7 +363,59 @@ class ClaudeAccounts:
             return f"{target.name} is already active"
         return f"Claude Code now runs as {target.name}" + (f" ({note})" if note else "")
 
+    def home(self, profile: Profile) -> Path:
+        return ccsm_home() / "homes" / "claude" / profile.id
+
+    def use(self, profile: Profile) -> dict | None:
+        """The env for one turn as `profile`, in its own config dir. None = the live one.
+
+        The dir links everything of the real one back except the credential and
+        .claude.json; .claude.json is a fresh copy of the real one each turn with this
+        account's identity in it.
+        ponytail: what Claude Code writes to that copy during a turn (trust prompts, MCP
+        servers added there) is not carried back to the real .claude.json.
+        """
+        ok, why = self.store.available()
+        if not ok:
+            raise SwitchError(why)
+        bundle = self.store.get(profile.id)
+        cred = bundle_credentials(bundle)
+        if cred is None:
+            raise SwitchError(f"'{profile.id}' has no stored sign-in - add it again")
+        live = self.live_owner()
+        if live is not None and live.id == profile.id:
+            return None
+        # ponytail: switching the live account to this one while a bound turn runs leaves
+        # two copies of one token; whichever refreshes second may find it revoked.
+        real, home = runtime_dir(), self.home(profile)
+        link_shared(real, home, (CREDENTIALS_FILE, CONFIG_FILE))
+        path = credentials_path(home)
+        if not path.exists() or _mtime(self.store._slot(profile.id)) > _mtime(path):
+            _write_private(path, cred)
+        config = _load(config_json_path(real)) or {}
+        config.pop(ACCOUNT_KEY, None)
+        if bundle_account(bundle):
+            config[ACCOUNT_KEY] = bundle_account(bundle)
+        _write_private(config_json_path(home), json.dumps(config, indent=2))
+        return clean_env(home)
+
+    def settle(self, profile: Profile, env: dict | None) -> str | None:
+        """After a bound turn: keep a token Claude Code refreshed in that account's dir."""
+        if not env or not env.get("CLAUDE_CONFIG_DIR"):
+            return None
+        home = Path(env["CLAUDE_CONFIG_DIR"])
+        here = self.store.read_live(home)
+        stored = self.store.get(profile.id)
+        cred = bundle_credentials(here)
+        if cred is None or cred == bundle_credentials(stored) or \
+                account_uuid(here) != account_uuid(stored) or \
+                _mtime(credentials_path(home)) <= _mtime(self.store._slot(profile.id)):
+            return None
+        self.store.put(profile.id, make_bundle(cred, bundle_account(stored)))
+        return f"kept {profile.name}'s refreshed sign-in"
+
     def remove(self, profile: Profile) -> None:
+        credentials_path(self.home(profile)).unlink(missing_ok=True)
         auth.logout(profile.enroll_dir)
         shutil.rmtree(profile.enroll_dir, ignore_errors=True)
         self.store.drop(profile.id)
@@ -295,14 +461,17 @@ def room(windows: list, now: float | None = None) -> float | None:
                else max(0.0, 100.0 - w["used"]) for w in windows)
 
 
-def redeem_pick(accounts, now: float | None = None):
-    """(profile to switch to or None, why). Prefers staying put on a tie."""
+def redeem_pick(accounts, now: float | None = None, current=None):
+    """(profile to move to or None, why). Prefers staying put on a tie.
+
+    `current` is the account in use - a bound thread's, else the live one.
+    """
     scored = [(room(accounts.windows(p), now), p) for p in accounts.profiles.profiles]
     known = [(s, p) for s, p in scored if s is not None]
     if not known:
         return None, "no limit readings yet - send a message or refresh limits first"
     best_score, best = max(known, key=lambda sp: sp[0])
-    current = accounts.live_owner()
+    current = current or accounts.live_owner()
     mine = next((s for s, p in known if current is not None and p.id == current.id), None)
     if mine is not None and mine >= best_score:
         return None, f"{current.name} already has the most room ({mine:.0f}% left)"
@@ -315,3 +484,54 @@ def _load(path):
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) else None
+
+
+# --- which account a thread runs as ------------------------------------------
+
+def rules_path() -> Path:
+    return ccsm_home() / "rules.json"
+
+
+def load_rules() -> list:
+    """[{"project": glob or path, "agent": id, "account": name}] - first match wins."""
+    try:
+        rules = json.loads(rules_path().read_text("utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [r for r in rules if isinstance(r, dict) and r.get("account")] \
+        if isinstance(rules, list) else []
+
+
+def save_rules(rules: list) -> None:
+    _write_private(rules_path(), json.dumps(rules, indent=2))
+
+
+def _norm(path: str) -> str:
+    return os.path.normcase(os.path.normpath(os.path.expanduser(path))).replace("\\", "/")
+
+
+def rule_for(project: str, agent_id: str, rules=None) -> dict | None:
+    here = _norm(project)
+    for rule in load_rules() if rules is None else rules:
+        if rule.get("agent") not in (None, "", "*", agent_id):
+            continue
+        where = rule.get("project")
+        if where in (None, "", "*") or fnmatch.fnmatchcase(here, _norm(where)):
+            return rule
+    return None
+
+
+def bound_profile(accounts, thread, agent_id: str, rules=None):
+    """(profile, "thread" | "rule") the thread is bound to, or (None, None) for the live one.
+
+    A name that no longer matches an account is ignored rather than failing the turn.
+    """
+    if accounts is None:
+        return None, None
+    name = (getattr(thread, "accounts", None) or {}).get(agent_id)
+    if name and accounts.profiles.get(name):
+        return accounts.profiles.get(name), "thread"
+    rule = rule_for(thread.project, agent_id, rules)
+    if rule and accounts.profiles.get(rule["account"]):
+        return accounts.profiles.get(rule["account"]), "rule"
+    return None, None

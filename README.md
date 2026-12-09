@@ -70,6 +70,23 @@ and every agent you have installed behind it.
   with their usage windows. `/limits` (`ctrl+l`) prints every account's windows. **Redeem**
   (`ctrl+r`) switches to the account with the most of its window left, counting a window
   whose reset time has passed as full. It only happens when you press it.
+- **An account per thread.** `/bind <name>` runs this thread as that account while the
+  live one stays as it is, so two threads can work as two accounts at the same time.
+  `/rule <name>` makes an account the default for this project and agent; `/rules` lists
+  them. Which account a turn uses: the thread's binding, else the first matching rule in
+  `<ccsm home>/rules.json`, else the live account. Rules take globs:
+
+  ```json
+  [{"project": "D:/work/*", "agent": "claude", "account": "work"},
+   {"project": "*", "agent": "codex", "account": "personal"}]
+  ```
+
+  Claude Code and Codex run a bound turn in a config folder of the account's own
+  (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` under `<ccsm home>/homes`). Everything in it except
+  the sign-in links back to your real `~/.claude` or `~/.codex`, so sessions, settings,
+  plugins and history stay shared, and a token the agent refreshes there goes back to
+  ccsm's store. Gemini, Grok and Freebuff have no such folder, so a bound turn switches
+  their live account first. Redeem on a bound thread moves the binding, not the live account.
 
 | Agent | Chat | Accounts | Usage windows |
 |---|---|---|---|
@@ -86,7 +103,8 @@ and every agent you have installed behind it.
 
 **Slash commands:** `/agent` `/model` `/mode` · `/diff` `/revert` · `/commit` `/push` `/pr` ·
 `/worktree` · `/clear` (fresh agent session, same thread) · `/limits` `/redeem` ·
-`/switch` `/adopt` `/add` `/remove <name>` · `/rename` `/pin` `/archive` · `/help`.
+`/switch` `/adopt` `/add` `/remove <name>` · `/bind <name>` `/unbind` · `/rule <name>`
+`/rule off` `/rules` · `/rename` `/pin` `/archive` · `/help`.
 
 **What a headless agent can't do:** ask you to approve a single action mid-turn. Pick the
 permission mode up front instead; in Supervised, anything needing approval is refused and
@@ -328,7 +346,7 @@ CredentialStore
 
 ```bash
 python tests/test_ccsm.py      # 32 tests · no network · no accounts · no Claude Code
-python tests/test_harness.py   # 13 tests · fake agents and temp git repos · needs textual
+python tests/test_harness.py   # 17 tests · fake agents and temp git repos · needs textual
 python -m pyflakes ccsm tests
 ```
 
@@ -348,7 +366,7 @@ two real subscription accounts.
 | `usage.py` | Claude Code's own stats and limits (`/usage`, statusline), `Unavailable` otherwise |
 | `tui.py` | The classic manager: raw ANSI, keyboard, warm palette |
 | `agents.py` | Every agent as data, one stream parser per format, headless turns, Codex's limits |
-| `accounts.py` | adopt / add / switch / remove / redeem for every agent |
+| `accounts.py` | adopt / add / switch / remove / redeem for every agent; per-thread account homes and rules |
 | `threads.py` | Persistent threads and turns, per project |
 | `gitops.py` | Hidden per-turn checkpoints, diff, revert, worktrees, commit / push / PR |
 | `app.py` | The harness UI (Textual) |

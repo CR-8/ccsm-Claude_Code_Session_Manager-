@@ -66,6 +66,7 @@ class Thread:
     pinned: bool = False
     archived: bool = False
     handoff: bool = False            # the next message carries the transcript to a new agent
+    accounts: dict = field(default_factory=dict)   # agent id -> account it is bound to
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
     turns: list = field(default_factory=list)

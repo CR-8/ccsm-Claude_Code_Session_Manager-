@@ -374,7 +374,8 @@ class Turn:
     """One headless agent process. Iterate it for events; cancel() from any thread."""
 
     def __init__(self, agent: Agent, prompt: str, session: str | None = None,
-                 mode: str = "supervised", cwd=None, model: str | None = None) -> None:
+                 mode: str = "supervised", cwd=None, model: str | None = None,
+                 env: dict | None = None) -> None:
         exe = agent.exe()
         if not exe:
             raise FileNotFoundError(f"{agent.name} is not installed (looked for `{agent.bin}`)")
@@ -397,7 +398,7 @@ class Turn:
                  else {"start_new_session": True})
         self.proc = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err,
-            cwd=cwd, env=agent.env(), text=True, encoding="utf-8", errors="replace", **group)
+            cwd=cwd, env=env or agent.env(), text=True, encoding="utf-8", errors="replace", **group)
         try:
             if stdin_text is not None:
                 self.proc.stdin.write(stdin_text)

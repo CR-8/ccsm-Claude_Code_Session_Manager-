@@ -26,7 +26,8 @@ from textual.widgets import Collapsible, Footer, Input, Label, Markdown, OptionL
 from textual.widgets.option_list import Option
 
 from . import __version__, agents as ag, auth, gitops
-from .accounts import accounts_for, redeem_pick, room
+from .accounts import (accounts_for, bound_profile, load_rules, redeem_pick, room,
+                       rules_path, save_rules)
 from .profiles import ccsm_home, mask_email
 from .switcher import SwitchError
 from .threads import ThreadStore, project_root
@@ -56,9 +57,13 @@ Every turn is wrapped in hidden git checkpoints: `ctrl+b` shows what it changed 
 | `ctrl+r` | redeem a reset | `/limits` `/redeem` | every account's usage windows |
 | `ctrl+l` | usage limits | `/switch` `/adopt` `/add` `/remove <name>` | accounts |
 | `ctrl+o` | open in the agent's UI | `/rename` `/pin` `/archive` | tidy threads |
+| | | `/bind <name>` `/unbind` | run this thread as an account, live one untouched |
+| | | `/rule <name>` `/rule off` `/rules` | default account for this project + agent |
 | `esc` | stop the reply | `!<command>` | run a shell command here |
 
 Messages sent while a turn runs are **queued** and go when it finishes.
+A bound thread runs as its account even while you switch the live one; `rules.json` in
+ccsm's folder takes globs (`{"project": "D:/work/*", "agent": "claude", "account": "work"}`).
 `↑` `↓` in the composer recall earlier prompts. `ctrl+p` lists every command.
 """
 
@@ -232,6 +237,7 @@ class Harness(App):
         self.queues: dict = {}           # thread id -> [prompt, ...]
         self.live: dict = {}             # thread id -> Thread with a turn in flight
         self._accounts: dict = {}
+        self.homes: dict = {}            # thread id -> env of the account home its turn uses
         self.diff_scope = None           # None, "turn", "uncommitted"
         self.diff_text = ""
         self.md = None
@@ -379,11 +385,13 @@ class Harness(App):
     def accounts(self):
         return self.accounts_of(self.agent)
 
-    def _account_label(self, p, live, windows) -> Text:
+    def _account_label(self, p, live, windows, bound=None) -> Text:
         active = live is not None and live.id == p.id
         text = Text("● " if active else "  ", ACCENT)
         text += Text(f"{p.name:<12}", "bold" if active else "")
         text += Text(f" {mask_email(p.email)}", MUTED)
+        if bound is not None and bound.id == p.id:
+            text += Text("  ◆ this thread", SAGE)
         for w in windows:
             reset = w.get("resets_at") and w["resets_at"] <= time.time()
             left = 100.0 if reset else max(0.0, 100.0 - w["used"])
@@ -408,8 +416,10 @@ class Harness(App):
                                        "manage its accounts", MUTED), disabled=True))
         else:
             live = acc.live_owner()
+            bound, _ = bound_profile(acc, self.thread, a.id)
             for p in acc.profiles.profiles:
-                box.add_option(Option(self._account_label(p, live, acc.windows(p)), id=p.id))
+                box.add_option(Option(self._account_label(p, live, acc.windows(p), bound),
+                                      id=p.id))
             if acc.live_present() and live is None:
                 box.add_option(Option(Text("⚠ signed in as an account ccsm doesn't\n"
                                            "  hold - /adopt <name> keeps it", AMBER),
@@ -438,7 +448,10 @@ class Harness(App):
         line = Text(a.name, f"bold {ACCENT}") + Text(" ^g", MUTED)
         line += Text(f"  {t.model or 'default model'}", SAND) + Text(" ^f", MUTED)
         line += Text("  ") + mode + Text(" ^t", MUTED)
-        if live:
+        bound, why = bound_profile(acc, t, a.id) if self.installed[a.id] else (None, None)
+        if bound:
+            line += Text(f"  as {bound.name}", SAGE) + Text(f" ({why})", MUTED)
+        elif live:
             line += Text(f"  as {live.name}", MUTED)
         if t.id in self.running and t.turns:
             line += Text(f"   ● working {elapsed(t.turns[-1].started)} · esc stops", ACCENT)
@@ -619,16 +632,28 @@ class Harness(App):
             turn.before = gitops.checkpoint(thread.cwd, f"{thread.id}/{n}-before")
         except gitops.GitError:
             turn.before = None
+        acc = self.accounts_of(agent) if agent.auth_files or agent.id == "claude" else None
+        profile, _ = bound_profile(acc, thread, agent.id)
+        env = None
         try:
-            proc = ag.Turn(agent, prompt, thread.session, thread.mode, thread.cwd, thread.model)
-        except (OSError, ValueError) as exc:
-            self.call_from_thread(self.agent_event, thread, turn, "error", str(exc))
+            env = acc.use(profile) if profile else None     # never the wrong account
+            self.homes[thread.id] = env
+            proc = ag.Turn(agent, prompt, thread.session, thread.mode, thread.cwd, thread.model,
+                           env=env)
+        except (SwitchError, OSError, ValueError) as exc:
+            why = f"can't run as {profile.name}: {exc}" if profile else str(exc)
+            self.call_from_thread(self.agent_event, thread, turn, "error", why)
         else:
             self.running[thread.id] = proc
             for kind, value in proc:
                 self.call_from_thread(self.agent_event, thread, turn, kind, value)
             if proc.cancelled:
                 turn.status = "stopped"
+        if profile:
+            try:
+                acc.settle(profile, env)
+            except (SwitchError, OSError, ValueError):
+                pass            # the stored sign-in stays as it was; the next turn re-seeds
         try:
             turn.after = gitops.checkpoint(thread.cwd, f"{thread.id}/{n}-after")
             if turn.before and turn.after:
@@ -648,7 +673,7 @@ class Harness(App):
         if kind == "limits":
             acc = self.accounts_of(self.agent_of(thread))
             if hasattr(acc, "record"):
-                acc.record(value)
+                acc.record(value, (self.homes.get(thread.id) or {}).get("CLAUDE_CONFIG_DIR"))
             return
         if kind == "done":
             return
@@ -741,6 +766,23 @@ class Harness(App):
             self.thread.title = arg
             self.save(self.thread)
             self.refresh_side()
+        elif cmd == "bind" and profile:
+            self.bind(profile.id)
+        elif cmd == "bind" and not arg and acc:
+            self.push_screen(Pick(f"Run this thread as ({self.agent.name})",
+                                  [(p.id, f"{p.name} · {mask_email(p.email)}")
+                                   for p in acc.profiles.profiles]
+                                  + [("-live-", "the live account (unbind)")]),
+                             lambda choice: choice and self.bind(None if choice == "-live-"
+                                                                 else choice))
+        elif cmd == "unbind":
+            self.bind(None)
+        elif cmd == "rule" and arg.lower() == "off":
+            self.set_rule(None)
+        elif cmd == "rule" and profile:
+            self.set_rule(profile)
+        elif cmd == "rules":
+            await self.say(self.rules_table(), "md")
         elif cmd == "switch" and profile:
             self.do_switch(profile)
         elif cmd == "remove" and profile:
@@ -749,12 +791,57 @@ class Harness(App):
             self.do_adopt(arg)
         elif cmd == "add" and arg and acc:
             self.add_account(arg)
-        elif cmd in ("switch", "remove", "adopt", "add", "rename"):
+        elif cmd in ("switch", "remove", "adopt", "add", "rename", "bind", "rule"):
             names = ", ".join(p.name for p in acc.profiles.profiles) if acc else ""
             self.notify(f"/{cmd} needs a name" + (f" - accounts: {names}" if names else ""),
                         severity="warning")
         else:
             self.notify(f"unknown command /{cmd} - /help lists them", severity="warning")
+
+    # -- which account a thread runs as
+
+    def bind(self, profile_id, message: str | None = None) -> None:
+        t, acc = self.thread, self.accounts
+        if acc is None:
+            self.notify(f"ccsm holds no accounts for {self.agent.name}", severity="warning")
+            return
+        if profile_id:
+            t.accounts[t.agent] = profile_id
+        else:
+            t.accounts.pop(t.agent, None)
+        self.save(t)
+        p, why = bound_profile(acc, t, t.agent)
+        self.notify(message or (f"this thread runs {self.agent.name} as {p.name}" +
+                                (" (project rule)" if why == "rule" else "")
+                                if p else f"this thread runs as the live {self.agent.name} "
+                                          f"account"))
+        self.refresh_side()
+
+    def set_rule(self, profile) -> None:
+        a, here = self.agent, self.thread.project
+        rules = [r for r in load_rules()
+                 if not (r.get("agent") == a.id and r.get("project") == here)]
+        if profile:
+            rules.insert(0, {"project": here, "agent": a.id, "account": profile.id})
+        save_rules(rules)
+        self.notify(f"{a.name} in this project now runs as {profile.name} unless a thread is "
+                    f"bound" if profile else f"removed this project's {a.name} rule")
+        self.refresh_side()
+
+    def rules_table(self) -> str:
+        rules = load_rules()
+        rows = ["| # | project | agent | account |", "|---|---|---|---|"]
+        rows += [f"| {i} | `{r.get('project') or '*'}` | {r.get('agent') or '*'} | "
+                 f"{r['account']} |" for i, r in enumerate(rules, 1)]
+        t, acc = self.thread, self.accounts
+        p, why = bound_profile(acc, t, t.agent)
+        now = (f"This thread runs {self.agent.name} as **{p.name}** ({why})." if p else
+               f"This thread runs as the live {self.agent.name} account.")
+        if not rules:
+            return now + f"\n\nNo rules yet - `/rule <name>` adds one for this project " \
+                         f"and agent, or edit `{rules_path()}`."
+        return now + f"\n\n**Rules** - first match wins; `{rules_path()}`\n\n" + \
+            "\n".join(rows)
 
     # -- thread actions
 
@@ -950,13 +1037,16 @@ class Harness(App):
 
     @work(thread=True, group="accounts", exclusive=True)
     def do_redeem(self) -> None:
-        acc = self.accounts
-        target, why = redeem_pick(acc)
+        acc, t = self.accounts, self.thread
+        bound, _ = bound_profile(acc, t, t.agent)
+        target, why = redeem_pick(acc, current=bound)
         if target is None:
             self.call_from_thread(self.finished, why, "warning")
-            return
-        self.call_from_thread(self.notify, f"redeeming: {why}")
-        self._account_job(lambda: acc.switch(target))
+        elif bound:         # the thread runs as its own account: move it, not the live one
+            self.call_from_thread(self.bind, target.id, f"redeemed: {why}")
+        else:
+            self.call_from_thread(self.notify, f"redeeming: {why}")
+            self._account_job(lambda: acc.switch(target))
 
     def action_redeem(self) -> None:
         if self.accounts is None:
@@ -1092,8 +1182,14 @@ class Harness(App):
             for p in acc.profiles.profiles:
                 yield SystemCommand(f"{a.name}: switch to {p.name}", mask_email(p.email),
                                     partial(self.do_switch, p))
+                yield SystemCommand(f"{a.name}: run this thread as {p.name}",
+                                    "bind it - the live account stays as it is",
+                                    partial(self.bind, p.id))
                 yield SystemCommand(f"{a.name}: forget {p.name}", "delete its stored sign-in",
                                     partial(self.ask_remove, p))
+            if t.accounts.get(a.id):
+                yield SystemCommand(f"{a.name}: unbind this thread", "run as the live account",
+                                    partial(self.bind, None))
             yield SystemCommand(f"{a.name}: adopt the signed-in account", "no browser",
                                 partial(self.ask_name, "Name for the signed-in account",
                                         self.do_adopt))
