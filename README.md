@@ -367,7 +367,7 @@ CredentialStore
 
 ```bash
 python tests/test_ccsm.py      # 32 tests · no network · no accounts · no Claude Code
-python tests/test_harness.py   # 19 tests · fake agents and temp git repos · needs textual
+python tests/test_harness.py   # 20 tests · fake agents and temp git repos · needs textual
 python -m pyflakes ccsm tests
 ```
 
@@ -391,7 +391,7 @@ two real subscription accounts.
 | `threads.py` | Persistent threads and turns, per project |
 | `gitops.py` | Hidden per-turn checkpoints, diff, revert, worktrees, commit / push / PR |
 | `app.py` | The harness UI (Textual): layout, keys, threads, accounts |
-| `ui.py` | Its look: palette, meters, the usage chart, the composer and overlays |
+| `ui.py` | Its look: palette, meters, the usage chart, the composer and overlays; gauge, line gauge, sparkline and table ported from [terminui](https://github.com/ahmadawais/terminui) |
 
 Textual is the one runtime dependency, for the harness. The classic manager and every
 subcommand are standard library only, and `ccsm` falls back to the classic manager if

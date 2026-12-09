@@ -639,6 +639,20 @@ def test_usage_chart_stacks_each_agent_in_its_own_colour():
     cells = {c: sum(s.end - s.start for s in out.spans if s.style == c) for c in ("red", "blue")}
     assert cells == {"red": 5, "blue": 1}, cells           # 1+4 of a's, 1 of b's
 
+    half = chart({"a": [0, 1, 4]}, {"a": "red"}, height=2, gap=False).plain.splitlines()
+    assert half == ["  █", "·▄█"], half                   # a half-height top, in eighths
+
+
+def test_terminui_widgets_fill_in_eighths_and_scale_to_the_peak():
+    from ccsm.ui import gauge, line_gauge, sparkline
+    g = gauge(0.5625, 4)                                  # 2.25 cells: two full, a quarter
+    assert g.plain == "██▎ ", g.plain
+    labelled = gauge(0.5, 10, "50%")
+    assert "50%" in labelled.plain and len(labelled.plain) == 10
+    assert line_gauge(0.5, 10, "5h").plain == "5h ━━━━───", line_gauge(0.5, 10, "5h").plain
+    assert sparkline([0, 1, 2, 4, 8]).plain == " ▁▂▄█", sparkline([0, 1, 2, 4, 8]).plain
+    assert sparkline([3, 9], 1).plain == "█"              # keeps the newest values
+
 
 if __name__ == "__main__":
     import shutil

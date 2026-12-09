@@ -2,12 +2,18 @@
 
 Black, hairline, monospace: bracketed stats and segmented meters, a warm red-to-yellow
 ramp for usage, chips for tags and toggles, one accent. app.py composes these.
+
+The gauge, line gauge, sparkline, eighth-step chart tops and table are ports of
+terminui's widgets (github.com/ahmadawais/terminui, itself a port of ratatui), redrawn as
+Rich text so they sit inside Textual widgets: same symbol sets, ccsm's palette.
 """
 
 from __future__ import annotations
 
 import time
 
+from rich import box
+from rich.table import Table
 from rich.text import Text
 from textual import events
 from textual.binding import Binding
@@ -65,11 +71,71 @@ def meter(left: float, width: int = 20) -> Text:
     return Text("▮" * lit, level(left)) + Text("▮" * (width - lit), EMPTY_CELL)
 
 
+# terminui's symbol sets
+BARS = " ▁▂▃▄▅▆▇█"                           # bar.NINE_LEVELS: a cell in eighths, bottom up
+PARTIAL = "▏▎▍▌▋▊▉"                          # a cell in eighths, left to right (1/8 .. 7/8)
+
+
+def gauge(ratio: float, width: int, label: str = "", colour: str = TEXT) -> Text:
+    """terminui Gauge (unicode): full cells, an eighth-step edge, a centred label that
+    flips colour where it crosses the fill."""
+    ratio = max(0.0, min(1.0, ratio))
+    exact = ratio * width
+    full = int(exact)
+    cells = ["█"] * full
+    eighth = int((exact - full) * 8)
+    if full < width and eighth:
+        cells.append(PARTIAL[eighth - 1])
+    cells += [" "] * (width - len(cells))
+    start = (width - len(label)) // 2
+    out = Text()
+    for x, ch in enumerate(cells):
+        if 0 <= x - start < len(label):
+            under = x < full
+            out += Text(label[x - start], f"bold {BG} on {colour}" if under
+                        else f"bold {TEXT} on {EMPTY_CELL}")
+        else:
+            out += Text(ch, f"{colour} on {EMPTY_CELL}")
+    return out
+
+
+def line_gauge(ratio: float, width: int, label: str = "", colour: str = ACCENT) -> Text:
+    """terminui LineGauge: a label, then a thick line filled, a thin line left."""
+    ratio = max(0.0, min(1.0, ratio))
+    room = max(0, width - (len(label) + 1 if label else 0))
+    lit = round(ratio * room)
+    head = Text(f"{label} ", MUTED) if label else Text()
+    return head + Text("━" * lit, colour) + Text("─" * (room - lit), FAINT)
+
+
+def sparkline(data, width: int | None = None, colour: str = ACCENT) -> Text:
+    """terminui Sparkline: one row, each value a nine-level bar, scaled to the peak."""
+    values = list(data)[-width:] if width else list(data)
+    peak = max(values, default=0)
+    if not peak:
+        return Text(" " * len(values))
+    return Text("".join(BARS[max(1, round(v / peak * 8))] if v else " " for v in values),
+                colour)
+
+
+def table(header: list, rows: list, title: str | None = None) -> Table:
+    """terminui Table: a header row, column spacing, no outer frame, hairline rule."""
+    out = Table(box=box.SIMPLE_HEAD, header_style=f"bold {MUTED}", border_style=LINE,
+                pad_edge=False, padding=(0, 2, 0, 0), title=title, title_justify="left",
+                title_style=f"bold {TEXT}", expand=False)
+    for name in header:
+        out.add_column(name)
+    for row in rows:
+        out.add_row(*row)
+    return out
+
+
 def chart(series: dict, colours: dict, height: int = 7, gap: bool = True) -> Text:
     """Stacked columns, one per bucket, each split by series in cell steps.
 
     series: name -> [value per bucket], all the same length. Cells go to the series by
-    largest remainder, so a column's cells always add up to its scaled height.
+    largest remainder, so a column's cells always add up to its scaled height; the top
+    of a column is drawn in eighths, as terminui's BarChart does.
     """
     names = [n for n in series if any(series[n])]
     buckets = len(next(iter(series.values()))) if series else 0
@@ -77,21 +143,25 @@ def chart(series: dict, colours: dict, height: int = 7, gap: bool = True) -> Tex
     peak = max(totals, default=0) or 1
     columns = []
     for i in range(buckets):
-        cells = round(totals[i] / peak * height)
-        if totals[i] and cells == 0:
-            cells = 1
+        exact = totals[i] / peak * height
+        cells = int(exact)
+        eighth = int((exact - cells) * 8) or (1 if totals[i] and not cells else 0)
         shares = [(series[n][i] / totals[i] * cells if totals[i] else 0.0, n) for n in names]
         given = {n: int(s) for s, n in shares}
         rest = cells - sum(given.values())
         for _, n in sorted(shares, key=lambda sn: sn[0] - int(sn[0]), reverse=True)[:rest]:
             given[n] += 1
-        stack = [n for n in names for _ in range(given[n])]     # bottom first
+        stack = [(n, "█") for n in names for _ in range(given[n])]     # bottom first
+        if eighth:
+            top = max(names, key=lambda n: series[n][i])
+            stack.append((top, BARS[eighth]))
         columns.append(stack)
     out = Text()
     for row in range(height - 1, -1, -1):
         for stack in columns:
             if row < len(stack):
-                out += Text("█", colours.get(stack[row], ACCENT))
+                name, ch = stack[row]
+                out += Text(ch, colours.get(name, ACCENT))
             else:
                 out += Text("·" if row == 0 else " ", FAINT)
             if gap:

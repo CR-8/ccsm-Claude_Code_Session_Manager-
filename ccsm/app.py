@@ -22,6 +22,7 @@ import time
 from functools import partial
 from pathlib import Path
 
+from rich.console import Group
 from rich.syntax import Syntax
 from rich.text import Text
 from textual import on, work
@@ -40,7 +41,8 @@ from .switcher import SwitchError
 from .threads import ThreadStore, project_root
 from .ui import (ACCENT, BG, ERR, FAINT, LINE, MUTED, OK, PANEL, RAISED, RAMP, SURFACE, TEXT,
                  THEME, WARN, Ask, Chip, Composer, Keys, Pick, age, bracket, chart, chip,
-                 elapsed, glyph, meter, si, spaced)
+                 elapsed, gauge, glyph, level, line_gauge, meter, si, spaced, sparkline,
+                 table)
 from .usage import clock
 
 MODE_SHORT = {"supervised": "Ask", "auto-edit": "Edit", "full": "Full", "plan": "Plan"}
@@ -130,6 +132,10 @@ class Harness(App):
     TITLE = "ccsm"
     CSS = f"""
     Screen {{ background: {BG}; }}
+    * {{ scrollbar-size-vertical: 1; scrollbar-size-horizontal: 1; scrollbar-background: {BG};
+         scrollbar-background-hover: {BG}; scrollbar-background-active: {BG};
+         scrollbar-color: {LINE}; scrollbar-color-hover: {FAINT};
+         scrollbar-color-active: {ACCENT}; scrollbar-corner-color: {BG}; }}
     #side {{ width: 40; background: {SURFACE}; border-right: solid {LINE}; padding: 1 1 0 1; }}
     #brand {{ height: 1; padding: 0 1; }}
     #workspace, #search {{ height: 3; border: round {LINE}; padding: 0 1; margin-top: 1;
@@ -150,6 +156,7 @@ class Harness(App):
     #tabs Chip {{ width: auto; padding: 0 1; color: {MUTED}; }}
     #tabs Chip:hover {{ color: {TEXT}; }}
     #tabs Chip.on {{ background: {TEXT}; color: {BG}; text-style: bold; }}
+    #tabs .div {{ width: auto; color: {FAINT}; }}
     #body {{ height: 1fr; }}
     #log {{ width: 1fr; padding: 0 3; }}
     #diffpane {{ width: 50%; display: none; border-left: solid {LINE}; }}
@@ -196,10 +203,10 @@ class Harness(App):
     #starters Chip:hover {{ border: round {ACCENT}; color: {TEXT}; }}
     .stats {{ height: auto; margin-top: 2; }}
     .panel {{ height: auto; border: round {LINE}; padding: 0 1; margin-top: 1;
-              border-title-color: {MUTED}; }}
+              border-title-color: {MUTED}; border-subtitle-color: {FAINT}; }}
     .rooms {{ height: auto; }}
     .room {{ width: 1fr; height: auto; border: round {LINE}; padding: 0 1; margin: 1 1 0 0;
-             border-title-color: {MUTED}; }}
+             border-title-color: {MUTED}; border-subtitle-color: {FAINT}; }}
     .bignum {{ height: 3; }}
     .bignum Digits {{ width: auto; color: {TEXT}; }}
     .bignum Static {{ width: auto; padding: 1 0 0 1; color: {MUTED}; }}
@@ -330,7 +337,9 @@ class Harness(App):
                     yield Static(id="status")
                     with Horizontal(id="tabs"):
                         yield Chip("chat", id="tab-chat", action="app.scope('')")
+                        yield Static("│", classes="div")
                         yield Chip("turn diff", id="tab-turn", action="app.scope('turn')")
+                        yield Static("│", classes="div")
                         yield Chip("all changes", id="tab-uncommitted",
                                    action="app.scope('uncommitted')")
                 with Horizontal(id="body"):
@@ -417,6 +426,7 @@ class Harness(App):
     def refresh_agents(self) -> None:
         box = self.query_one("#agents", OptionList)
         box.clear_options()
+        _, series, _ = self.hourly()
         for a in self.agents:
             g, colour = glyph(a.id)
             mine = a.id == self.thread.agent
@@ -424,7 +434,11 @@ class Harness(App):
                                                  TEXT if self.installed[a.id] else FAINT)
             state = ("this thread" if mine else "ready" if a.chat else "launch only") \
                 if self.installed[a.id] else "not installed"
-            label += Text(state.rjust(16), ACCENT if mine else FAINT)
+            if series.get(a.id) and self.installed[a.id]:
+                label += Text(" ") + sparkline(series[a.id], 12, glyph(a.id)[1]) + Text("   ")
+                label += Text("●" if mine else " ", ACCENT)
+            else:
+                label += Text(state.rjust(16), ACCENT if mine else FAINT)
             box.add_option(Option(label, id=a.id, disabled=not self.installed[a.id]))
         index = next((i for i, a in enumerate(self.agents) if a.id == self.thread.agent), None)
         if index is not None:
@@ -621,9 +635,9 @@ class Harness(App):
             id="home")
         await self.log_view.mount(home)
 
-    def overview(self) -> list:
-        """[ stats ], tokens per hour by agent for the last day, and room left per agent."""
-        now, hours = time.time(), 24
+    def hourly(self, hours: int = 24):
+        """(every thread, {agent: tokens per hour, oldest first}, turns) for the last day."""
+        now = time.time()
         every = {t.id: t for t in self.store.list(None)}
         every.update(self.live)
         series, turns = {}, 0
@@ -635,6 +649,11 @@ class Harness(App):
                     used = sum(int(v) for k, v in turn.events
                                if k == "usage" and isinstance(v, (int, float)))
                     series.setdefault(turn.agent, [0] * hours)[hours - 1 - ago] += used
+        return every, series, turns
+
+    def overview(self) -> list:
+        """[ stats ], tokens per hour by agent for the last day, and room left per agent."""
+        every, series, turns = self.hourly()
         tokens = sum(sum(v) for v in series.values())
         stats = Text("  ").join([bracket("threads", len(every)),
                                  bracket("working", len(self.running)),
@@ -658,6 +677,8 @@ class Harness(App):
                                  "agents work.", MUTED))]
         breakdown = Vertical(*parts, classes="panel")
         breakdown.border_title = "BREAKDOWN · tokens per hour · last 24h"
+        if tokens:
+            breakdown.border_subtitle = f"{si(tokens)} tokens · {turns} turns"
         out.append(breakdown)
 
         rooms = []
@@ -677,17 +698,19 @@ class Harness(App):
             else:
                 kids.append(Horizontal(Digits(f"{left:.0f}"), Static("% left"),
                                        classes="bignum"))
-                kids.append(Static(meter(left, 24)))
-                detail = Text()
+                kids.append(Static(gauge(left / 100, 32, f"{left:.0f}% left", level(left))))
+                lines = []
                 for w in windows:
                     w_left = room([w])
-                    detail += Text(f"{w['label']} {w_left:.0f}%", MUTED)
-                    if w.get("resets_at") and w["resets_at"] > time.time():
-                        detail += Text(f" ↻{clock(w['resets_at'])}", FAINT)
-                    detail += Text("   ")
-                kids.append(Static(detail))
+                    lines.append(line_gauge(w_left / 100, 26, f"{w['label']:<5}", level(w_left))
+                                 + Text(f" {w_left:3.0f}%", TEXT))
+                kids.append(Static(Text("\n").join(lines)))
             card = Vertical(*kids, classes="room")
             card.border_title = f"{glyph(agent.id)[0]} {agent.name}"
+            soon = min((w["resets_at"] for w in windows
+                        if w.get("resets_at") and w["resets_at"] > time.time()), default=None)
+            if soon:
+                card.border_subtitle = f"↻ next reset {clock(soon)}"
             rooms.append(card)
         if rooms:
             out.append(Horizontal(*rooms[:3], classes="rooms"))
@@ -778,7 +801,8 @@ class Harness(App):
 
     async def say(self, text: str, kind: str = "note") -> None:
         self.md = self.group = None
-        widget = Markdown(text) if kind == "md" else Static(Text(text), classes=kind)
+        widget = Markdown(text) if kind == "md" else Static(text) if not isinstance(text, str) \
+            else Static(Text(text), classes=kind)
         await self.log_view.mount(widget)
 
     # -- the composer: / and @ menu
@@ -1299,28 +1323,29 @@ class Harness(App):
                     f"bound" if profile else f"removed this project's {a.name} rule")
         self.refresh_side()
 
-    def rules_table(self) -> str:
+    def rules_table(self):
         rules = load_rules()
-        rows = ["| # | project | agent | account |", "|---|---|---|---|"]
-        rows += [f"| {i} | `{r.get('project') or '*'}` | {r.get('agent') or '*'} | "
-                 f"{r['account']} |" for i, r in enumerate(rules, 1)]
         t, acc = self.thread, self.accounts
         p, why = bound_profile(acc, t, t.agent)
-        now = (f"This thread runs {self.agent.name} as **{p.name}** ({why})." if p else
-               f"This thread runs as the live {self.agent.name} account.")
+        now = Text(f"This thread runs {self.agent.name} as ", MUTED) + \
+            (Text(p.name, f"bold {OK}") + Text(f" ({why})", MUTED) if p else
+             Text("the live account", TEXT))
         if not rules:
-            return now + f"\n\nNo rules yet - `/rule <name>` adds one for this project " \
-                         f"and agent, or edit `{rules_path()}`."
-        return now + f"\n\n**Rules** - first match wins; `{rules_path()}`\n\n" + \
-            "\n".join(rows)
+            return Group(now, Text(f"No rules yet - /rule <name> adds one for this project "
+                                   f"and agent, or edit {rules_path()}", FAINT))
+        rows = [[str(i), r.get("project") or "*", r.get("agent") or "*", r["account"]]
+                for i, r in enumerate(rules, 1)]
+        return Group(now, Text(""), table(["#", "project", "agent", "account"], rows,
+                                          "RULES · first match wins"),
+                     Text(str(rules_path()), FAINT))
 
     async def show_rules(self) -> None:
-        await self.say(self.rules_table(), "md")
+        await self.say(self.rules_table())
 
     async def action_status(self) -> None:
         self.md = self.group = None
         await self.log_view.mount(*self.overview())
-        await self.say(self.rules_table(), "md")
+        await self.say(self.rules_table())
 
     # -- thread actions
 
@@ -1678,8 +1703,8 @@ class Harness(App):
         if then:
             self.call_from_thread(then)
 
-    def limits_table(self) -> str:
-        rows = ["| agent | account | window | left | resets |", "|---|---|---|---|---|"]
+    def limits_table(self):
+        rows = []
         for agent in self.agents:
             acc = self.accounts_of(agent) if self.installed[agent.id] else None
             if acc is None:
@@ -1689,18 +1714,23 @@ class Harness(App):
                 name = ("● " if live and live.id == p.id else "") + p.name
                 windows = acc.windows(p)
                 if not windows:
-                    rows.append(f"| {agent.name} | {name} | - | no reading yet | |")
+                    rows.append([agent.name, name, "-", Text("no reading yet", FAINT), "", ""])
                 for w in windows:
-                    rows.append(f"| {agent.name} | {name} | {w['label']} | {room([w]):.0f}% | "
-                                f"{clock(w['resets_at']) if w.get('resets_at') else ''} |")
-        if len(rows) == 2:
-            return "No accounts enrolled yet - `/adopt <name>` keeps the signed-in one."
-        return "**Usage limits** - `ctrl+x R` redeems the account with the most left.\n\n" + \
-            "\n".join(rows)
+                    left = room([w])
+                    rows.append([agent.name, name, w["label"], line_gauge(left / 100, 16,
+                                                                          colour=level(left)),
+                                 Text(f"{left:.0f}%", level(left)),
+                                 clock(w["resets_at"]) if w.get("resets_at") else ""])
+        if not rows:
+            return Text("No accounts enrolled yet - /adopt <name> keeps the signed-in one.",
+                        MUTED)
+        return Group(table(["agent", "account", "window", "", "left", "resets"], rows,
+                           "USAGE LIMITS"),
+                     Text("ctrl+x R redeems the account with the most left", FAINT))
 
     def action_limits(self) -> None:
         self.hint("reading every account's limits…")
-        self.refresh_limits(then=lambda: self.run_worker(self.say(self.limits_table(), "md")))
+        self.refresh_limits(then=lambda: self.run_worker(self.say(self.limits_table())))
 
     # -- handing the terminal over
 
