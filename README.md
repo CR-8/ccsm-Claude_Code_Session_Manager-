@@ -42,13 +42,34 @@ per agent, see how much of each usage window is left, and redeem a reset with on
 
 ## The harness
 
-`ccsm` with no arguments opens it. Pick an agent on the left and type. Each message runs
-that agent headless (`claude -p`, `codex exec`, `opencode run`, `gemini`, `grok -p`), and
-its reply streams in: text, the tools it ran, and errors. The session carries on to your
-next message, and `ctrl+o` continues the same session in the agent's own full-screen UI.
+`ccsm` with no arguments opens it in the current folder. It is modelled on T3 Code's
+control-surface idea, in a terminal: **threads** on the left, the conversation on the right,
+and every agent you have installed behind it.
 
-**Every message is a fresh agent process.** That is why switching accounts works the same
-for every agent: the switch lands on disk, and the next message signs in as the new account.
+- **Threads persist, per project.** Each thread keeps its agent, model, permission mode, the
+  agent's own session (your next message resumes it), and every turn. Several threads can
+  work at once: they show under **WORKING** with a live timer, and you get a notification
+  when a background one finishes. Pin, rename and archive them.
+- **Every turn is checkpointed in git.** Before and after each turn ccsm snapshots the
+  working tree into a hidden ref (`refs/ccsm/checkpoints/…`), through a private index, so
+  your staging area is never touched and ignored files never enter it. The turn's footer
+  shows `1 file +1 −1`. `ctrl+b` opens the diff pane (latest turn that changed something,
+  then everything uncommitted). `/revert` puts the files back and returns the prompt to
+  the composer to edit.
+- **Worktrees, commit, push, PR.** `/worktree` gives a new thread its own branch and folder.
+  `/commit [msg]`, `/push` and `/pr` (via `gh`) ship it.
+- **Per-thread agent, model and permissions.** `ctrl+g` agent · `ctrl+f` model (Claude
+  aliases, Codex's model cache, `opencode models`, `grok models`, or type any name) ·
+  `ctrl+t` cycles **Supervised → Auto-accept edits → Full access → Plan**. Switch agent
+  mid-thread and your next message hands the new agent the transcript so far.
+- **Composer.** Messages sent while a turn runs are **queued**. `↑` `↓` recall earlier
+  prompts. `!<command>` runs a shell command in the thread's folder.
+- **Activity.** Tool calls fold into one collapsible line per run of tools. Each turn shows
+  its duration, tokens and diff stat; the top bar shows the thread's tokens and context.
+- **Accounts and limits.** The selected thread's agent's accounts sit under the threads,
+  with their usage windows. `/limits` (`ctrl+l`) prints every account's windows. **Redeem**
+  (`ctrl+r`) switches to the account with the most of its window left, counting a window
+  whose reset time has passed as full. It only happens when you press it.
 
 | Agent | Chat | Accounts | Usage windows |
 |---|---|---|---|
@@ -59,16 +80,17 @@ for every agent: the switch lands on disk, and the next message signs in as the 
 | Grok | `grok -p` streaming-json | adopt · add · switch · remove | - |
 | Freebuff | launch only (no headless mode) | adopt · add · switch · remove | - |
 
-**Redeem a reset.** `ctrl+r` switches the selected agent to the account with the most of its
-usage window left. A window whose reset time has passed counts as full, and the sidebar
-marks it `ready - it reset`. It only ever happens when you press the key.
+**Keys:** `ctrl+n` new thread · `ctrl+g` agent · `ctrl+f` model · `ctrl+t` permissions ·
+`ctrl+b` diff · `ctrl+r` redeem · `ctrl+l` limits · `ctrl+o` continue in the agent's own UI ·
+`esc` stop · `ctrl+p` every command, including jumping to any thread.
 
-**Keys:** `ctrl+p` every command · `ctrl+r` redeem · `ctrl+n` new session · `ctrl+t`
-permission mode (default → edit → yolo) · `ctrl+o` open full screen · `ctrl+l` refresh limits
-· `esc` stop the reply · `enter` on an account switches to it.
+**Slash commands:** `/agent` `/model` `/mode` · `/diff` `/revert` · `/commit` `/push` `/pr` ·
+`/worktree` · `/clear` (fresh agent session, same thread) · `/limits` `/redeem` ·
+`/switch` `/adopt` `/add` `/remove <name>` · `/rename` `/pin` `/archive` · `/help`.
 
-**Slash commands:** `/agent <id>` · `/switch <name>` · `/adopt <name>` · `/add <name>` ·
-`/remove <name>` · `/redeem` · `/new` · `/open` · `/limits` · `/mode <mode>` · `/help`.
+**What a headless agent can't do:** ask you to approve a single action mid-turn. Pick the
+permission mode up front instead; in Supervised, anything needing approval is refused and
+the agent says so.
 
 **Your prompt never goes on a command line.** It is written to the agent's stdin. On Windows
 the npm shims (`codex.cmd`, `gemini.cmd`…) pass argv through `cmd.exe`, where a `&` or `|` in
@@ -306,7 +328,7 @@ CredentialStore
 
 ```bash
 python tests/test_ccsm.py      # 32 tests · no network · no accounts · no Claude Code
-python tests/test_harness.py   # 10 tests · fake agents only · needs textual
+python tests/test_harness.py   # 13 tests · fake agents and temp git repos · needs textual
 python -m pyflakes ccsm tests
 ```
 
@@ -327,6 +349,8 @@ two real subscription accounts.
 | `tui.py` | The classic manager: raw ANSI, keyboard, warm palette |
 | `agents.py` | Every agent as data, one stream parser per format, headless turns, Codex's limits |
 | `accounts.py` | adopt / add / switch / remove / redeem for every agent |
+| `threads.py` | Persistent threads and turns, per project |
+| `gitops.py` | Hidden per-turn checkpoints, diff, revert, worktrees, commit / push / PR |
 | `app.py` | The harness UI (Textual) |
 
 Textual is the one runtime dependency, for the harness. The classic manager and every

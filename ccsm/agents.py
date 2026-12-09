@@ -29,13 +29,19 @@ from . import auth
 from .credentials import clean_env
 from .profiles import ccsm_home, runtime_dir
 
-MODES = ("default", "edit", "yolo")
+MODES = ("supervised", "auto-edit", "full", "plan")
+MODE_NAMES = {"supervised": "Supervised", "auto-edit": "Auto-accept edits",
+              "full": "Full access", "plan": "Plan"}
 MODE_HELP = {
-    "default": "the agent's own permission rules",
-    "edit": "auto-approve file edits in this folder",
-    "yolo": "auto-approve everything, including shell commands",
+    "supervised": "the agent's own rules; anything needing approval is refused",
+    "auto-edit": "file edits go through; shell commands still need approval",
+    "full": "no prompts at all - edits and shell commands run",
+    "plan": "inspect and propose a plan, change nothing",
 }
+PLAN_PREFIX = ("Plan only: inspect what you need, then propose a step-by-step plan. "
+               "Do not modify any files or run anything that changes state.\n\n")
 SESSION_RE = re.compile(r"^[\w.:-]{1,128}$")
+MODEL_RE = re.compile(r"^[\w./:@#-]{1,100}$")
 
 
 @dataclass
@@ -46,7 +52,10 @@ class Agent:
     chat: list | None = None        # argv after bin for one headless turn; None = launch only
     fmt: str = "text"               # which parser reads its stdout
     resume: list = field(default_factory=list)     # appended to continue {session}
-    modes: dict = field(default_factory=dict)      # "edit" / "yolo" -> extra argv
+    modes: dict = field(default_factory=dict)      # permission mode -> extra argv
+    model_args: list = field(default_factory=lambda: ["--model", "{model}"])
+    models: list = field(default_factory=list)     # known model names, for the picker
+    models_cmd: list | None = None                 # argv after bin that lists models
     auth_files: list = field(default_factory=list)  # the files that ARE the signed-in account
     ident: str = "email"            # how to read who those files belong to
     login: list | None = None       # argv after bin that signs an account in
@@ -69,6 +78,11 @@ class Agent:
             return [Path(base) / Path(f).name for f in self.auth_files]
         return [Path(f).expanduser() for f in self.auth_files]
 
+    def model_argv(self, model: str | None) -> list[str]:
+        if not model or not MODEL_RE.match(model):
+            return []
+        return [a.replace("{model}", model) for a in self.model_args]
+
     def resume_args(self, session: str | None) -> list[str]:
         if not session or not SESSION_RE.match(session):
             return []
@@ -79,32 +93,36 @@ BUILTIN = [
     Agent("claude", "Claude Code", "claude", fmt="claude",
           chat=["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"],
           resume=["--resume", "{session}"],
-          modes={"edit": ["--permission-mode", "acceptEdits"],
-                 "yolo": ["--dangerously-skip-permissions"]},
-          limits="claude"),
+          modes={"auto-edit": ["--permission-mode", "acceptEdits"],
+                 "full": ["--dangerously-skip-permissions"],
+                 "plan": ["--permission-mode", "plan"]},
+          models=["fable", "opus", "sonnet", "haiku"], limits="claude"),
     Agent("codex", "Codex", "codex", fmt="codex",
           chat=["exec", "--json", "--skip-git-repo-check"],
           resume=["resume", "{session}"],
-          modes={"edit": ["--sandbox", "workspace-write"],
-                 "yolo": ["--dangerously-bypass-approvals-and-sandbox"]},
+          modes={"supervised": ["--sandbox", "read-only"],
+                 "auto-edit": ["--sandbox", "workspace-write"],
+                 "full": ["--dangerously-bypass-approvals-and-sandbox"]},
           auth_files=["~/.codex/auth.json"], ident="codex",
           login=["login"], home_env="CODEX_HOME", limits="codex"),
     Agent("opencode", "opencode", "opencode", fmt="opencode",
           chat=["run", "--format", "json"],
           resume=["--session", "{session}"],
-          modes={"edit": ["--auto"], "yolo": ["--auto"]},
-          accounts_cmd=["auth"]),
+          modes={"auto-edit": ["--auto"], "full": ["--auto"], "plan": ["--agent", "plan"]},
+          models_cmd=["models"], accounts_cmd=["auth"]),
     Agent("gemini", "Gemini CLI", "gemini", fmt="gemini",
           chat=["-o", "stream-json"],
           resume=["--resume", "{session}"],
-          modes={"edit": ["--approval-mode", "auto_edit"], "yolo": ["--approval-mode", "yolo"]},
+          modes={"auto-edit": ["--approval-mode", "auto_edit"],
+                 "full": ["--approval-mode", "yolo"], "plan": ["--approval-mode", "plan"]},
           auth_files=["~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"],
           ident="gemini", login=[]),
     Agent("grok", "Grok", "grok", fmt="grok",
           chat=["--output-format", "streaming-json", "-p"],
           resume=["-r", "{session}"],
-          modes={"edit": ["--permission-mode", "acceptEdits"], "yolo": ["--always-approve"]},
-          auth_files=["~/.grok/auth.json"], login=["login"]),
+          modes={"auto-edit": ["--permission-mode", "acceptEdits"], "full": ["--always-approve"],
+                 "plan": ["--permission-mode", "plan"]},
+          models_cmd=["models"], auth_files=["~/.grok/auth.json"], login=["login"]),
     Agent("freebuff", "Freebuff", "freebuff",
           auth_files=["~/.config/manicode/credentials.json"], login=["login"]),
 ]
@@ -234,6 +252,10 @@ def _claude(e: dict) -> list:
         return [("limits", windows)] if windows else []
     if t == "result":
         out = [("error", str(e.get("result") or e.get("subtype")))] if e.get("is_error") else []
+        u = e.get("usage") or {}
+        context = sum(int(u.get(k) or 0) for k in (
+            "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        out += [("usage", context + int(u.get("output_tokens") or 0)), ("context", context)]
         return out + [("done", _secs(e.get("duration_ms")))]
     return []
 
@@ -267,8 +289,9 @@ def _codex(e: dict) -> list:
     if t == "error":
         return [("error", e.get("message", "error"))]
     if t == "turn.completed":
-        out = (e.get("usage") or {}).get("output_tokens")
-        return [("done", f"{out} tokens out" if out else "")]
+        u = e.get("usage") or {}
+        tin, tout = int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0)
+        return [("usage", tin + tout), ("context", tin), ("done", "")]
     return []
 
 
@@ -280,6 +303,10 @@ def _opencode(e: dict) -> list:
     elif t == "tool_use":
         state = part.get("state") or {}
         out.append(("tool", f"{part.get('tool')} {brief(state.get('title') or state.get('input'))}"))
+    elif t == "step_finish":
+        tokens = part.get("tokens") or {}
+        tin = int(tokens.get("input") or 0) + int((tokens.get("cache") or {}).get("read") or 0)
+        out += [("usage", tin + int(tokens.get("output") or 0)), ("context", tin)]
     elif t == "error":
         err = e.get("error") or {}
         out.append(("error", err.get("message") or (err.get("data") or {}).get("message")
@@ -299,8 +326,9 @@ def _gemini(e: dict) -> list:
         return [("error" if e.get("severity") == "error" else "note", e.get("message", ""))]
     if t == "result":
         failed = e.get("status") == "error"
+        total = int((e.get("stats") or {}).get("total_tokens") or 0)
         return ([("error", brief((e.get("error") or {}).get("message") or "failed"))]
-                if failed else []) + [("done", "")]
+                if failed else []) + [("usage", total), ("done", "")]
     return []
 
 
@@ -309,7 +337,10 @@ def _grok(e: dict) -> list:
     if t == "text":
         return [("text", e.get("data", ""))]
     if t == "end":
-        return [("session", e.get("sessionId")), ("done", "")]
+        u = e.get("usage") or {}
+        return [("session", e.get("sessionId")), ("usage", int(u.get("total_tokens") or 0)),
+                ("context", int(u.get("input_tokens") or 0)
+                 + int(u.get("cache_read_input_tokens") or 0)), ("done", "")]
     if t == "error":
         return [("error", brief(e.get("message") or e.get("data") or "error"))]
     if "tool" in t and "result" not in t:
@@ -343,14 +374,17 @@ class Turn:
     """One headless agent process. Iterate it for events; cancel() from any thread."""
 
     def __init__(self, agent: Agent, prompt: str, session: str | None = None,
-                 mode: str = "default", cwd=None) -> None:
+                 mode: str = "supervised", cwd=None, model: str | None = None) -> None:
         exe = agent.exe()
         if not exe:
             raise FileNotFoundError(f"{agent.name} is not installed (looked for `{agent.bin}`)")
         if agent.chat is None:
             raise ValueError(f"{agent.name} has no headless mode - open it full screen instead")
         self.agent, self.cancelled = agent, False
-        argv = [exe, *agent.chat, *agent.modes.get(mode, []), *agent.resume_args(session)]
+        if mode == "plan" and "plan" not in agent.modes:
+            prompt = PLAN_PREFIX + prompt      # no native plan mode: ask for one
+        argv = [exe, *agent.chat, *agent.modes.get(mode, []), *agent.model_argv(model),
+                *agent.resume_args(session)]
         stdin_text = prompt
         if any("{prompt}" in a for a in argv):
             if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
@@ -440,3 +474,30 @@ def codex_limits(home=None, max_files: int = 80) -> dict:
         if windows:
             out[uid] = {"windows": windows, "seen": path.stat().st_mtime}
     return out
+
+
+def list_models(agent: Agent) -> list[str]:
+    """Model names for the picker. Free text is always allowed too."""
+    found = list(agent.models)
+    if agent.id == "codex":
+        try:
+            cache = json.loads(Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
+                               .joinpath("models_cache.json").read_text("utf-8"))
+            found += [m["slug"] for m in cache.get("models") or []
+                      if isinstance(m, dict) and m.get("slug")
+                      and m.get("visibility") not in ("hide", "hidden")]
+        except (OSError, ValueError, AttributeError):
+            pass
+    exe = agent.exe()
+    if agent.models_cmd and exe:
+        try:
+            out = subprocess.run([exe, *agent.models_cmd], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=60,
+                                 stdin=subprocess.DEVNULL).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        for line in out.splitlines():
+            m = re.match(r"^\s*\*?\s*([\w./:@-]+/[\w./:@-]+|[\w.-]*\d[\w.-]*)(\s|$)", line)
+            if m and MODEL_RE.match(m.group(1)):
+                found.append(m.group(1))
+    return list(dict.fromkeys(found))

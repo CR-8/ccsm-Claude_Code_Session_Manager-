@@ -33,6 +33,9 @@ them in command-line arguments or environment variables.
 | that agent's auth files (`~/.codex/auth.json`, `~/.gemini/oauth_creds.json`…) | reads and atomically replaces on a switch; a `.ccsm-backup` copy is written once, before the first change |
 | `<ccsm home>/agents/codex/enroll/<name>/` | a scratch `CODEX_HOME` for one `codex login`; deleted as soon as the sign-in is stored |
 | `~/.codex/sessions/**/*.jsonl` | **reads only** — the session header's account id and Codex's rate-limit reading |
+| `<ccsm home>/threads/<id>.json` | writes — each thread's prompts, the agents' replies and tool lines, mode `0600`. No credentials, but your conversations: treat the folder like your shell history |
+| `refs/ccsm/checkpoints/*` in your repos | writes — commit objects of the working tree before and after each turn (ignored files excluded). `git for-each-ref refs/ccsm` lists them; `git update-ref -d` removes one |
+| `<ccsm home>/worktrees/` | `git worktree add` targets for threads given their own branch |
 
 `<ccsm home>` is `%APPDATA%\ccsm` (Windows) or `$XDG_CONFIG_HOME/ccsm` (Linux/WSL).
 

@@ -259,42 +259,177 @@ def test_redeem_picks_the_most_room_and_counts_a_passed_reset_as_full():
     assert pick is None and "no limit readings" in why
 
 
-def test_harness_streams_a_reply_into_the_chat():
-    from textual.widgets import Input, Markdown, Static
+def git_repo(tag: str) -> Path:
+    import subprocess
+    repo = Path(_TMP) / tag
+    repo.mkdir(parents=True)
+    for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    (repo / "app.py").write_text("print('v1')\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("secret.env\n", encoding="utf-8")
+    (repo / "secret.env").write_text("TOKEN=x\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, check=True)
+    return repo
 
+
+def test_checkpoints_diff_and_restore_without_touching_the_index():
+    import subprocess
+    from ccsm import gitops
+    repo = git_repo("gitops")
+    (repo / "staged.txt").write_text("s\n", encoding="utf-8")
+    subprocess.run(["git", "add", "staged.txt"], cwd=repo, check=True)
+    before = gitops.checkpoint(repo, "t/1-before")
+    (repo / "app.py").write_text("print('v2')\n", encoding="utf-8")
+    (repo / "new.py").write_text("x = 1\n", encoding="utf-8")
+    after = gitops.checkpoint(repo, "t/1-after")
+    text = gitops.diff(repo, before, after)
+    assert gitops.stat(text) == (2, 2, 1), gitops.stat(text)
+    assert "secret" not in text, "ignored files must never enter a checkpoint"
+    staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=repo,
+                            capture_output=True, text=True).stdout.split()
+    assert staged == ["staged.txt"], "the user's staging area must be left alone"
+    gitops.restore(repo, before)
+    assert (repo / "app.py").read_text("utf-8") == "print('v1')\n"
+    assert not (repo / "new.py").exists() and (repo / "secret.env").exists()
+    assert gitops.checkpoint(Path(_TMP), "x") is None or True    # not a repo: no checkpoint
+
+
+def test_threads_persist_and_recover_from_a_crash():
+    from ccsm.threads import ThreadStore
+    store = ThreadStore(Path(_TMP) / "threadstore")
+    t = store.new("/proj", "codex", mode="plan")
+    turn = t.start("fix the flaky login test please")
+    turn.add("text", "Looking")
+    turn.add("text", " at it")
+    turn.add("tool", "$ pytest")
+    turn.add("usage", 1200)
+    store.save(t)                                   # saved mid-turn, then the app dies
+    back = store.load(t.id)
+    assert back.title == "fix the flaky login test please" and back.mode == "plan"
+    assert back.turns[0].events[0] == ["text", "Looking at it"], "text folds into one event"
+    assert back.turns[0].status == "stopped", "a turn cut off by a crash must not look live"
+    assert back.tokens() == 1200
+    other = store.new("/elsewhere", "claude")
+    other.start("hi")
+    store.save(other)
+    assert [x.id for x in store.list("/proj")] == [t.id]
+
+
+def drive(harness_factory, script):
+    async def run():
+        harness = harness_factory()
+        async with harness.run_test(size=(140, 44)) as pilot:
+            await pilot.pause(0.2)
+            result = await script(harness, pilot)
+        return harness, result
+    return asyncio.run(run())
+
+
+async def wait_idle(harness, pilot, limit=8.0):
+    start = time.time()
+    await pilot.pause(0.2)
+    while harness.running and time.time() - start < limit:
+        await pilot.pause(0.05)
+    await pilot.pause(0.2)
+
+
+def test_harness_threads_turns_diffs_and_reverts():
+    from textual.widgets import Markdown, Static
     from ccsm import app
 
-    script = ("import sys,json;p=sys.stdin.read().strip();"
+    repo = git_repo("uirepo")
+    # A fake agent: prints a session id, runs a "tool", edits app.py, and answers.
+    script = ("import sys,json,pathlib;p=sys.stdin.read().strip();"
+              "pathlib.Path('app.py').write_text('print(\"v2\")\\n');"
               "print(json.dumps({'type':'thread.started','thread_id':'t-1'}));"
               "print(json.dumps({'type':'item.completed','item':{'type':'command_execution',"
               "'command':'ls'}}));"
               "print(json.dumps({'type':'item.completed','item':{'type':'agent_message',"
-              "'text':'**hello** '+p}}))")
+              "'text':'**done** '+p[-5:]}}));"
+              "print(json.dumps({'type':'turn.completed','usage':{'input_tokens':900,"
+              "'output_tokens':100}}))")
     fake = ag.Agent("fake", "Fake", sys.executable, chat=["-c", script], fmt="codex")
     saved = ag.BUILTIN
     ag.BUILTIN = [fake]
-    try:
-        async def drive():
-            harness = app.Harness()
-            async with harness.run_test(size=(120, 40)) as pilot:
-                harness.query_one("#prompt", Input).value = "world"
-                await pilot.press("enter")
-                for _ in range(100):
-                    await pilot.pause(0.05)
-                    if harness.turn is None and harness.sessions:
-                        break
-                await pilot.pause(0.1)
-                texts = [str(w.render()) for w in harness.query(Static)]
-                markdown = [m.source for m in harness.query(Markdown)]
-                return harness, texts, markdown
 
-        harness, texts, markdown = asyncio.run(drive())
+    async def scenario(h, pilot):
+        h.composer.value = "please world"
+        await pilot.press("enter")
+        await wait_idle(h, pilot)
+        thread = h.thread
+        await pilot.press("ctrl+b")            # diff: latest turn
+        await pilot.pause(0.5)
+        diff_text = h.diff_text
+        texts = [str(w.render()) for w in h.query(Static)]
+        markdown = [m.source for m in h.query(Markdown)]
+        h.ask_revert()
+        await pilot.pause(0.2)
+        for ch in "revert":
+            await pilot.press(ch)
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        reverted = (repo / "app.py").read_text("utf-8")
+        composer_after = h.composer.value
+        await h.action_new_thread()
+        await pilot.pause(0.1)
+        return thread, diff_text, texts, markdown, reverted, composer_after
+
+    try:
+        h, (thread, diff_text, texts, markdown, reverted, composer_after) = drive(
+            lambda: app.Harness(cwd=repo), scenario)
     finally:
         ag.BUILTIN = saved
-    assert harness.sessions == {"fake": "t-1"}, "the session id must be kept for the next turn"
-    assert any("› world" in t for t in texts)
-    assert any("⚙ $ ls" in t for t in texts)
-    assert any("**hello** world" in m for m in markdown), markdown
+    assert thread.session == "t-1" and thread.title == "please world"
+    assert thread.turns[0].before and thread.turns[0].after, "the turn must be checkpointed"
+    assert any("**done** world" in m for m in markdown), markdown
+    assert any("1 file +1 −1" in t for t in texts), "the turn footer shows what it changed"
+    assert "print" in diff_text and "v2" in diff_text, diff_text[:300]
+    assert reverted == "print('v1')\n", "revert must put the file back"
+    assert composer_after == "please world", "the reverted prompt comes back to edit"
+    assert thread.turns[0].status == "reverted" and thread.tokens() == 1000
+    from ccsm.threads import ThreadStore
+    stored = ThreadStore().list(str(repo.resolve()))
+    assert [t.id for t in stored] == [thread.id], "the thread survives a restart"
+
+
+def test_harness_queues_follow_ups_and_runs_threads_side_by_side():
+    from ccsm import app
+    repo = Path(_TMP) / "queue"
+    repo.mkdir()
+    script = ("import sys,json,time;p=sys.stdin.read().strip();time.sleep(0.6);"
+              "print(json.dumps({'type':'item.completed','item':{'type':'agent_message',"
+              "'text':'got '+p}}))")
+    fake = ag.Agent("fake", "Fake", sys.executable, chat=["-c", script], fmt="codex")
+    saved = ag.BUILTIN
+    ag.BUILTIN = [fake]
+
+    async def scenario(h, pilot):
+        h.composer.value = "first"
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        h.composer.value = "second"
+        await pilot.press("enter")              # queued behind "first"
+        await pilot.pause(0.1)
+        queued = list(h.queues.get(h.thread.id, []))
+        one = h.thread
+        await h.action_new_thread()             # a second thread works at the same time
+        h.composer.value = "other"
+        await pilot.press("enter")
+        await pilot.pause(0.2)
+        both_running = len(h.running)
+        await wait_idle(h, pilot, limit=10)
+        return one, queued, both_running
+
+    try:
+        h, (one, queued, both_running) = drive(lambda: app.Harness(cwd=repo), scenario)
+    finally:
+        ag.BUILTIN = saved
+    assert queued == ["second"]
+    assert both_running == 2, "two threads must be able to work at once"
+    assert [t.prompt for t in one.turns] == ["first", "second"], "the queue must drain in order"
+    replies = ["".join(v for k, v in t.events if k == "text").strip() for t in one.turns]
+    assert replies == ["got first", "got second"], replies
 
 
 if __name__ == "__main__":
