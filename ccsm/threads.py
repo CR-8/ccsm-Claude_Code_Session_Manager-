@@ -115,6 +115,7 @@ class Thread:
 class ThreadStore:
     def __init__(self, home=None) -> None:
         self.dir = Path(home or ccsm_home()) / "threads"
+        self._seen: dict = {}       # path -> (mtime, Thread): reopen only what changed
 
     def path(self, thread_id: str) -> Path:
         return self.dir / f"{thread_id}.json"
@@ -140,12 +141,19 @@ class ThreadStore:
 
     def list(self, project: str | None = None, archived: bool = False) -> list[Thread]:
         """Pinned first, then most recently active."""
-        out = []
+        out, seen = [], {}
         for path in self.dir.glob("*.json") if self.dir.exists() else ():
-            thread = self.load(path.stem)
+            try:
+                mtime = path.stat().st_mtime_ns
+            except OSError:
+                continue
+            cached = self._seen.get(path)
+            thread = cached[1] if cached and cached[0] == mtime else self.load(path.stem)
+            seen[path] = (mtime, thread)
             if thread and thread.archived == archived and \
                     (project is None or os.path.normcase(thread.project) == os.path.normcase(project)):
                 out.append(thread)
+        self._seen = seen
         return sorted(out, key=lambda t: (not t.pinned, -t.updated))
 
     def delete(self, thread: Thread) -> None:

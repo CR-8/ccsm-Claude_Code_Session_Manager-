@@ -275,8 +275,10 @@ class Harness(App):
     def agent(self) -> ag.Agent:
         return self.agent_of(self.thread)
 
-    def threads(self) -> list:
-        found = {t.id: t for t in self.store.list(self.project)}
+    def threads(self, cached: bool = False) -> list:
+        if not cached or not hasattr(self, "_stored"):
+            self._stored = self.store.list(self.project)    # one disk scan per real change
+        found = {t.id: t for t in self._stored}
         found.update({tid: t for tid, t in self.live.items() if not t.archived})
         if self.thread.turns and not self.thread.archived:
             found[self.thread.id] = self.thread
@@ -324,14 +326,14 @@ class Harness(App):
 
     def tick(self) -> None:
         if self.running:
-            self.refresh_threads()
+            self.refresh_threads(cached=True)
             self.refresh_bars()
 
     # -- sidebar
 
-    def refresh_threads(self) -> None:
+    def refresh_threads(self, cached: bool = False) -> None:
         box = self.query_one("#threads", OptionList)
-        threads = self.threads()
+        threads = self.threads(cached)
         working = [t for t in threads if t.id in self.running]
         rest = [t for t in threads if t.id not in self.running]
         options = []
