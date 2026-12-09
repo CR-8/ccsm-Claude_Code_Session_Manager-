@@ -23,6 +23,7 @@ classifiers = [
 pixels = ["textual-image[textual]>=0.12"]
 [project.scripts]
 ccsm = "ccsm.cli:main"
+ruledrop = "ruledrop.cli:main"
 
 [tool.setuptools]
-packages = ["ccsm"]
+packages = ["ccsm", "ruledrop"]
