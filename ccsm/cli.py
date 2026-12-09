@@ -12,7 +12,7 @@ from . import __version__, auth, tui, usage
 from .credentials import open_store, read_account
 from .launcher import launch, preflight
 from .profiles import ProfileStore, ccsm_home, mask_email, runtime_dir
-from .switcher import SwitchError, adopt, switch
+from .switcher import SwitchError, adopt, ccsm_lock, switch
 
 USAGE = f"""ccsm {__version__} - one harness for every terminal coding agent
 
@@ -23,6 +23,8 @@ USAGE = f"""ccsm {__version__} - one harness for every terminal coding agent
   ccsm switch <name>         make <name> the active account - takes effect on the
                              next model request, in the session already running
   ccsm adopt <name>          enrol the credential already signed in, no browser
+  ccsm rename <name> <new>   change an account's display name (its id stays);
+                             add --agent <id> for another agent's accounts
   ccsm where                 show which config dir a switch would publish into
   ccsm run [args]            start Claude Code in the shared runtime
   ccsm statusline [-- cmd]   Claude Code's statusLine command: record the 5-hour and
@@ -81,6 +83,33 @@ def cmd_adopt(args: list[str]) -> int:
         return 1
     print(tui.enc(f"ccsm: adopted the account in {runtime} as '{profile.id}' "
                   f"({mask_email(profile.email)})"))
+    return 0
+
+
+def cmd_rename(args: list[str]) -> int:
+    agent = None
+    if "--agent" in args:
+        i = args.index("--agent")
+        agent = args[i + 1] if i + 1 < len(args) else ""
+        args = args[:i] + args[i + 2:]
+    if len(args) < 2 or agent == "":
+        print("ccsm: usage: ccsm rename <name> <new name> [--agent <id>]", file=sys.stderr)
+        return 2
+    store = ProfileStore(None if agent in (None, "claude") else ccsm_home() / "agents" / agent)
+    profile = store.get(args[0])
+    if profile is None:
+        names = ", ".join(p.name for p in store.profiles) or "none"
+        print(f"ccsm: no account '{args[0]}' (accounts: {names})", file=sys.stderr)
+        return 1
+    old = profile.name
+    try:
+        with ccsm_lock(store.home):
+            store.rename(profile, " ".join(args[1:]))
+            store.save()
+    except (SwitchError, ValueError, OSError) as exc:
+        print(f"ccsm: {exc}", file=sys.stderr)
+        return 1
+    print(f"ccsm: renamed {old} to {profile.name} (id '{profile.id}' unchanged)")
     return 0
 
 
@@ -204,6 +233,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_switch(rest)
         if head == "adopt":
             return cmd_adopt(rest)
+        if head == "rename":
+            return cmd_rename(rest)
         if head == "where":
             return cmd_where()
         if head == "run":

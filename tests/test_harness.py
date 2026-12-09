@@ -654,6 +654,59 @@ def test_terminui_widgets_fill_in_eighths_and_scale_to_the_peak():
     assert sparkline([3, 9], 1).plain == "█"              # keeps the newest values
 
 
+def test_renaming_an_account_keeps_its_id_sign_in_and_bindings():
+    from ccsm import app, cli
+    from ccsm.threads import ThreadStore
+
+    agent, live, accts = fake_codex("rename")
+    live.write_text(codex_auth("u1", "acct-1", "one@x.com", "tok-1"), encoding="utf-8")
+    one = accts.adopt("one")
+    live.write_text(codex_auth("u2", "acct-2", "two@y.com", "tok-2"), encoding="utf-8")
+    accts.adopt("two")
+
+    for clash in ("two", "TWO", "", "x" * 41):
+        try:
+            accts.profiles.rename(one, clash)
+            raise AssertionError(f"{clash!r} must be refused")
+        except ValueError:
+            pass
+    assert one.name == "one"
+
+    # The CLI, for another agent's accounts.
+    assert cli.main(["rename", "one", "Work", "laptop", "--agent", "codex"]) == 0
+    assert cli.main(["rename", "nobody", "x", "--agent", "codex"]) == 1
+    accts = FileAccounts(agent)
+    work = accts.profiles.get("work laptop")
+    assert work is not None and work.id == "one", [(p.id, p.name) for p in accts.profiles.profiles]
+    assert accts.stored(work) is not None, "the sign-in is filed under the id, so it stays"
+
+    # The harness: a bound thread still finds the account after a rename.
+    thread = ThreadStore().new(str(Path(_TMP)), "codex")
+    thread.accounts["codex"] = work.id
+    repo = Path(_TMP) / "rename" / "repo"
+    repo.mkdir()
+    saved = ag.BUILTIN
+    fake = ag.Agent("codex", "Codex", sys.executable, chat=["-c", "print()"], fmt="codex",
+                    auth_files=agent.auth_files, ident="codex")
+    ag.BUILTIN = [fake]
+
+    async def scenario(h, pilot):
+        h.composer.value = "/rename-account one Day job"       # by id; the new name may
+                                                               # have spaces
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        return [(p.id, p.name) for p in h.accounts.profiles.profiles]
+
+    try:
+        h, names = drive(lambda: app.Harness(cwd=repo), scenario)
+    finally:
+        ag.BUILTIN = saved
+    assert ("one", "Day job") in names, names
+    from ccsm.accounts import bound_profile
+    again = FileAccounts(agent)
+    assert bound_profile(again, thread, "codex", [])[0].name == "Day job"
+
+
 if __name__ == "__main__":
     import shutil
 

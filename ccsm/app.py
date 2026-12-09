@@ -37,7 +37,7 @@ from .accounts import (accounts_for, bound_profile, load_rules, redeem_pick, roo
                        rules_path, save_rules)
 from .credentials import _write_private
 from .profiles import ccsm_home, mask_email, slugify
-from .switcher import SwitchError
+from .switcher import SwitchError, ccsm_lock
 from .threads import ThreadStore, project_root
 from .ui import (ACCENT, BG, ERR, FAINT, LINE, MUTED, OK, PANEL, RAISED, RAMP, SURFACE, TEXT,
                  THEME, WARN, Ask, Chip, Composer, Keys, Pick, age, bracket, chart, chip,
@@ -85,6 +85,7 @@ SLASH = [
     ("adopt", True, "keep the signed-in account under a name"),
     ("add", True, "sign in another account"),
     ("remove", True, "forget an account"),
+    ("rename-account", True, "<name> <new name> - change an account's name"),
     ("worktree", False, "this thread on its own branch and folder"),
     ("commit", False, "git add -A and commit"),
     ("push", False, "git push"),
@@ -1249,6 +1250,17 @@ class Harness(App):
                 self.notify("modes: ask, edit, full, plan", severity="warning")
         elif cmd == "commit":
             self.git_job("commit", arg or self.thread.title)
+        elif cmd == "rename-account":
+            old, _, new = arg.partition(" ")
+            target = acc.profiles.get(old) if acc and old else None
+            if target and new.strip():
+                self.rename_account(target, new)
+            elif target:
+                self.ask_rename(target)
+            else:
+                names = ", ".join(p.name for p in acc.profiles.profiles) if acc else "none"
+                self.notify(f"/rename-account <name> <new name> - accounts: {names}",
+                            severity="warning")
         elif cmd == "rename" and arg:
             self.thread.title = arg
             self.save(self.thread)
@@ -1663,6 +1675,22 @@ class Harness(App):
         else:
             self.do_redeem()
 
+    def rename_account(self, profile, name: str) -> None:
+        acc, old = self.accounts, profile.name
+        try:
+            with ccsm_lock(acc.profiles.home):
+                acc.profiles.rename(profile, name)
+                acc.profiles.save()
+        except (SwitchError, ValueError, OSError) as exc:
+            self.notify(str(exc), severity="error")
+            return
+        self.finished(f"renamed {old} to {profile.name}")
+
+    def ask_rename(self, profile) -> None:
+        self.push_screen(Ask(f"New name for {profile.name}", profile.name),
+                         lambda name: name and name != profile.name and
+                         self.rename_account(profile, name))
+
     def ask_remove(self, profile) -> None:
         def answered(value: str) -> None:
             if value in (profile.name, profile.id):
@@ -1816,6 +1844,8 @@ class Harness(App):
                 yield SystemCommand(f"{a.name}: run this thread as {p.name}",
                                     "bind it - the live account stays as it is",
                                     partial(self.bind, p.id))
+                yield SystemCommand(f"{a.name}: rename {p.name}", "its id, sign-in and "
+                                    "bindings stay", partial(self.ask_rename, p))
                 yield SystemCommand(f"{a.name}: forget {p.name}", "delete its stored sign-in",
                                     partial(self.ask_remove, p))
             if t.accounts.get(a.id):

@@ -118,7 +118,7 @@ agent's own UI · `y` copy reply · `u` undo turn · `r` redo · `d` diff · `w`
 **Slash commands** (type `/` for the menu): `/new` `/clear` `/resume` `/rewind` `/undo`
 `/redo` `/compact` · `/model` `/agent` `/mode` `/plan` · `/review` `/init` · `/diff` ·
 `/status` `/usage` `/redeem` · `/bind` `/unbind` `/rule` `/rules` · `/switch` `/adopt` `/add`
-`/remove` · `/worktree` `/commit` `/push` `/pr` · `/export` `/copy` `/editor` · `/rename`
+`/remove` `/rename-account` · `/worktree` `/commit` `/push` `/pr` · `/export` `/copy` `/editor` · `/rename`
 `/pin` `/archive` · `/open` · `/help` `/exit`. `/clear` starts a new thread, as in Claude
 Code; `/compact` keeps the thread and starts a fresh agent session that carries the
 conversation. Undo and rewind keep what they replaced, so `/redo` brings it back.
@@ -272,6 +272,7 @@ ccsm switch work
 | `ccsm list` | Profiles with masked identity, plan, auth state, last verification |
 | `ccsm switch <name>` | Make `<name>` active — applies to the next model request |
 | `ccsm adopt <name>` | Enrol the account already signed in, no browser |
+| `ccsm rename <name> <new name> [--agent <id>]` | Change an account's display name; its id, stored sign-in, thread bindings and rules stay |
 | `ccsm where` | Claude Code version, target config dir, store location |
 | `ccsm run [args]` | Start Claude Code as the active profile; args pass through |
 | `ccsm statusline [-- cmd]` | A `statusLine` command that records the live account's limits; `-- cmd` keeps yours |
@@ -367,7 +368,7 @@ CredentialStore
 
 ```bash
 python tests/test_ccsm.py      # 32 tests · no network · no accounts · no Claude Code
-python tests/test_harness.py   # 20 tests · fake agents and temp git repos · needs textual
+python tests/test_harness.py   # 21 tests · fake agents and temp git repos · needs textual
 python -m pyflakes ccsm tests
 ```
 

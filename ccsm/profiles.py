@@ -173,6 +173,19 @@ class ProfileStore:
         self.profiles.append(p)
         return p
 
+    def rename(self, profile: Profile, name: str) -> None:
+        """Change only the display name. The id stays: the stored sign-in, thread
+        bindings and rules all point at it."""
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("a new name is required")
+        if len(name) > 40 or any(c in name for c in "\n\r\t"):
+            raise ValueError("keep the name to one line of at most 40 characters")
+        other = self.get(name) or self.get(slugify(name))
+        if other is not None and other.id != profile.id:
+            raise ValueError(f"'{name}' is already the name or id of another account")
+        profile.name = name
+
     def remove(self, profile: Profile) -> None:
         self.profiles = [p for p in self.profiles if p.id != profile.id]
         if self.active == profile.id:
