@@ -358,17 +358,13 @@ def test_harness_threads_turns_diffs_and_reverts():
         await pilot.press("enter")
         await wait_idle(h, pilot)
         thread = h.thread
-        await pilot.press("ctrl+b")            # diff: latest turn
+        await pilot.press("ctrl+x", "d")       # leader, then d: the latest turn's diff
         await pilot.pause(0.5)
         diff_text = h.diff_text
         texts = [str(w.render()) for w in h.query(Static)]
         markdown = [m.source for m in h.query(Markdown)]
-        h.ask_revert()
-        await pilot.pause(0.2)
-        for ch in "revert":
-            await pilot.press(ch)
-        await pilot.press("enter")
-        await pilot.pause(0.3)
+        await pilot.press("ctrl+x", "u")       # leader, then u: undo the turn's files
+        await pilot.pause(0.5)
         reverted = (repo / "app.py").read_text("utf-8")
         composer_after = h.composer.value
         await h.action_new_thread()
@@ -557,7 +553,7 @@ def test_harness_binds_a_thread_to_an_account_without_switching_the_live_one():
             await pilot.press("enter")
             await wait_idle(h, pilot)
             if command == "/rule one":
-                bar = str(h.query_one("#composerbar").render())
+                bar = str(h.query_one("#c-account").render())
         for turn in h.thread.turns:
             replies.append("".join(v for k, v in turn.events if k == "text").strip())
         return replies, bar
@@ -567,8 +563,81 @@ def test_harness_binds_a_thread_to_an_account_without_switching_the_live_one():
     finally:
         ag.BUILTIN = saved
     assert replies == ["as tok-1", "as tok-2", "as tok-1"], replies
-    assert "as one (rule)" in bar, bar
+    assert "as one · rule" in bar, bar
     assert "tok-2" in live.read_text("utf-8"), "the live account never moved"
+
+
+def test_harness_keys_work_the_way_other_agents_do():
+    from ccsm import app
+    from ccsm.ui import Keys, Pick
+
+    repo = git_repo("keys")
+    script = ("import sys,json;p=sys.stdin.read();"
+              "print(json.dumps({'type':'item.completed','item':{'type':'agent_message',"
+              "'text':'got '+p.replace(chr(10),'|')}}))")
+    fake = ag.Agent("fake", "Fake", sys.executable, chat=["-c", script], fmt="codex")
+    saved = ag.BUILTIN
+    ag.BUILTIN = [fake]
+
+    async def scenario(h, pilot):
+        seen = {}
+        await pilot.press("h", "i", "ctrl+j", "y", "o", "enter")     # ctrl+j: a new line
+        await wait_idle(h, pilot)
+        seen["prompt"] = h.thread.turns[0].prompt
+        seen["reply"] = "".join(v for k, v in h.thread.turns[0].events if k == "text").strip()
+        before = h.thread.mode
+        await pilot.press("shift+tab")
+        seen["mode"] = (before, h.thread.mode)
+        await pilot.press("slash", "u", "n", "d")
+        await pilot.pause(0.1)
+        seen["menu"] = (h.menu_open(), h.menu_items[:1])
+        await pilot.press("tab")
+        seen["completed"] = h.composer.text
+        await pilot.press("ctrl+c")                                  # clears the draft
+        seen["cleared"] = h.composer.text
+        await pilot.press("@", "a", "p")
+        await pilot.pause(0.1)
+        await pilot.press("tab")
+        seen["file"] = h.composer.text
+        await pilot.press("ctrl+c", "up")                            # earlier prompt back
+        seen["recalled"] = h.composer.text
+        await pilot.press("ctrl+c", "question_mark")
+        await pilot.pause(0.1)
+        seen["shortcuts"] = isinstance(h.screen, Keys)
+        await pilot.press("escape")
+        await pilot.pause(0.1)
+        await pilot.press("escape", "escape")                        # rewind
+        await pilot.pause(0.2)
+        seen["rewind"] = isinstance(h.screen, Pick)
+        await pilot.press("enter")                                   # the only turn
+        await pilot.pause(0.2)
+        await pilot.press("down", "enter")                           # conversation only
+        await pilot.pause(0.4)
+        seen["after"] = (len(h.thread.turns), h.composer.text)
+        return seen
+
+    try:
+        h, seen = drive(lambda: app.Harness(cwd=repo), scenario)
+    finally:
+        ag.BUILTIN = saved
+    assert seen["prompt"] == "hi\nyo" and seen["reply"] == "got hi|yo", seen
+    assert seen["mode"] == ("supervised", "auto-edit"), seen["mode"]
+    assert seen["menu"] == (True, [("/undo", False)]), seen["menu"]
+    assert seen["completed"] == "/undo" and seen["cleared"] == ""
+    assert seen["file"] == "@app.py ", seen["file"]
+    assert seen["recalled"] == "hi\nyo", seen["recalled"]
+    assert seen["shortcuts"] and seen["rewind"]
+    assert seen["after"] == (0, "hi\nyo"), seen["after"]
+
+
+def test_usage_chart_stacks_each_agent_in_its_own_colour():
+    from ccsm.ui import chart
+    out = chart({"a": [0, 1, 4], "b": [0, 1, 0]}, {"a": "red", "b": "blue"}, height=4,
+                gap=False)
+    rows = out.plain.splitlines()
+    assert rows == ["  █", "  █", " ██", "·██"], rows     # columns scale to the peak
+    cells = {c: sum(s.end - s.start for s in out.spans if s.style == c) for c in ("red", "blue")}
+    assert cells == {"red": 5, "blue": 1}, cells           # 1+4 of a's, 1 of b's
 
 
 if __name__ == "__main__":

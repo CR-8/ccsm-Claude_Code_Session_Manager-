@@ -1,18 +1,26 @@
 """ccsm harness - threads with any terminal coding agent, their accounts, and git.
 
-Left: this project's threads (the ones working right now first) and the accounts of the
-selected thread's agent. Right: the thread - each message runs the thread's agent as a
-headless turn (agents.py), wrapped in hidden git checkpoints (gitops.py) so every turn
-has a diff and can be reverted. Threads persist (threads.py) and several run at once.
+Left: the project, its threads, the agents and the accounts of the thread's agent. Right:
+the thread - each message runs the thread's agent as a headless turn (agents.py), wrapped
+in hidden git checkpoints (gitops.py) so every turn has a diff and can be undone. Threads
+persist (threads.py) and several run at once.
+
+Keys follow the agents people already use: Enter sends, Shift+Enter / Ctrl+J / \\ Enter
+add a line, Esc stops, Esc Esc rewinds, Shift+Tab cycles permissions, Ctrl+R searches
+earlier prompts, Ctrl+G opens $EDITOR, Ctrl+O expands tool calls, Ctrl+C clears then quits
+(Claude Code); Ctrl+P is the command palette and Ctrl+X is a leader key (opencode).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+import tempfile
 import time
 from functools import partial
+from pathlib import Path
 
 from rich.syntax import Syntax
 from rich.text import Text
@@ -20,210 +28,205 @@ from textual import on, work
 from textual.app import App, ComposeResult, SuspendNotSupported, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
-from textual.theme import Theme
-from textual.widgets import Collapsible, Footer, Input, Label, Markdown, OptionList, Static
+from textual.widgets import Collapsible, Digits, Markdown, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
 from . import __version__, agents as ag, auth, gitops
 from .accounts import (accounts_for, bound_profile, load_rules, redeem_pick, room,
                        rules_path, save_rules)
-from .profiles import ccsm_home, mask_email
+from .credentials import _write_private
+from .profiles import ccsm_home, mask_email, slugify
 from .switcher import SwitchError
 from .threads import ThreadStore, project_root
+from .ui import (ACCENT, BG, ERR, FAINT, LINE, MUTED, OK, PANEL, RAISED, RAMP, SURFACE, TEXT,
+                 THEME, WARN, Ask, Chip, Composer, Keys, Pick, age, bracket, chart, chip,
+                 elapsed, glyph, meter, si, spaced)
 from .usage import clock
 
-THEME = Theme(
-    name="ccsm", dark=True,
-    primary="#d7875f", secondary="#d7af87", accent="#d7875f", foreground="#d0d0d0",
-    background="#1c1b1a", surface="#242220", panel="#2e2b29",
-    success="#87af87", warning="#d7af5f", error="#d75f5f",
-)
-ACCENT, SAND, SAGE, AMBER, RED, MUTED = ("#d7875f", "#d7af87", "#87af87", "#d7af5f",
-                                         "#d75f5f", "#8a837d")
+MODE_SHORT = {"supervised": "Ask", "auto-edit": "Edit", "full": "Full", "plan": "Plan"}
+REVIEW = ("Review the uncommitted changes in this repository (git diff HEAD). List bugs, "
+          "risky changes and missing tests, most important first. Do not modify any files.")
+STARTERS = [
+    ("Explain this codebase", "Explain how this codebase is organised: the main parts, how "
+                              "they fit together, and where to start reading."),
+    ("Find a bug", "Look for a real bug in this codebase, explain it, then fix it."),
+    ("Write tests", "Find the most important untested code here and write tests for it."),
+    ("Review my changes", REVIEW),
+]
+MEMORY_FILE = {"claude": "CLAUDE.md", "gemini": "GEMINI.md"}
 
-HELP = """\
-**ccsm** runs each message through the thread's agent, headless, and streams the reply.
-Every turn is wrapped in hidden git checkpoints: `ctrl+b` shows what it changed and
-`/revert` puts the files back. Threads persist and several can work at once.
+# name, needs an argument, what it does - the menu `/` opens, in this order
+SLASH = [
+    ("help", False, "keys and commands"),
+    ("new", False, "new thread"),
+    ("clear", False, "new thread (as in Claude Code)"),
+    ("resume", False, "open an earlier thread"),
+    ("rewind", False, "go back to before an earlier message"),
+    ("undo", False, "put the last turn's files back"),
+    ("redo", False, "bring back what undo or rewind removed"),
+    ("compact", False, "fresh agent session carrying the conversation"),
+    ("model", False, "this thread's model"),
+    ("agent", False, "this thread's agent"),
+    ("mode", False, "permissions: ask, edit, full, plan"),
+    ("plan", False, "plan mode"),
+    ("review", False, "have the agent review uncommitted changes"),
+    ("init", False, "have the agent write its memory file"),
+    ("diff", False, "what changed"),
+    ("status", False, "overview: usage, accounts, rules"),
+    ("usage", False, "every account's usage windows"),
+    ("redeem", False, "move to the account with the most left"),
+    ("bind", False, "run this thread as an account"),
+    ("unbind", False, "back to the live account"),
+    ("rule", True, "default account for this project + agent"),
+    ("rules", False, "list account rules"),
+    ("switch", True, "switch the live account"),
+    ("adopt", True, "keep the signed-in account under a name"),
+    ("add", True, "sign in another account"),
+    ("remove", True, "forget an account"),
+    ("worktree", False, "this thread on its own branch and folder"),
+    ("commit", False, "git add -A and commit"),
+    ("push", False, "git push"),
+    ("pr", False, "open a pull request"),
+    ("export", False, "save this thread as markdown"),
+    ("copy", False, "copy the last reply"),
+    ("editor", False, "write the prompt in $EDITOR"),
+    ("rename", True, "rename this thread"),
+    ("pin", False, "pin or unpin this thread"),
+    ("archive", False, "archive this thread"),
+    ("open", False, "continue in the agent's own UI"),
+    ("exit", False, "quit ccsm"),
+]
+ALIASES = {"sessions": "resume", "permissions": "mode", "limits": "usage", "revert": "undo",
+           "usage-limits": "usage", "quit": "exit", "agents": "agent", "models": "model"}
 
-| key | | slash command | |
-|---|---|---|---|
-| `ctrl+n` | new thread | `/agent` `/model` `/mode` | this thread's agent, model, permissions |
-| `ctrl+g` | agent | `/diff` `/revert` | what the last turn changed, undo it |
-| `ctrl+f` | model | `/commit [msg]` `/push` `/pr` | ship it |
-| `ctrl+t` | permission mode | `/worktree` | its own branch and folder |
-| `ctrl+b` | diff: turn → uncommitted | `/clear` | fresh agent session, same thread |
-| `ctrl+r` | redeem a reset | `/limits` `/redeem` | every account's usage windows |
-| `ctrl+l` | usage limits | `/switch` `/adopt` `/add` `/remove <name>` | accounts |
-| `ctrl+o` | open in the agent's UI | `/rename` `/pin` `/archive` | tidy threads |
-| | | `/bind <name>` `/unbind` | run this thread as an account, live one untouched |
-| | | `/rule <name>` `/rule off` `/rules` | default account for this project + agent |
-| `esc` | stop the reply | `!<command>` | run a shell command here |
+# ctrl+x, then: key, action, what - opencode's leader, plus ccsm's own
+LEADER = [
+    ("Threads", [("n", "new_thread", "new thread"), ("l", "resume", "list threads"),
+                 ("g", "rewind", "rewind"), ("1-9", "", "jump to a thread"),
+                 ("p", "pin", "pin"), ("x", "export", "export"), ("b", "sidebar", "sidebar")]),
+    ("Agent", [("a", "pick_agent", "agent"), ("m", "pick_model", "model"),
+               ("c", "compact", "compact"), ("e", "editor", "editor"),
+               ("o", "open_agent", "open its own UI"), ("y", "copy_reply", "copy reply")]),
+    ("Files & usage", [("u", "undo", "undo turn"), ("r", "redo", "redo"),
+                       ("d", "cycle_diff", "diff"), ("w", "worktree", "worktree"),
+                       ("s", "status", "status"), ("R", "redeem", "redeem a reset"),
+                       ("h", "shortcuts", "help"), ("q", "quit", "quit")]),
+]
+SHORTCUTS = [
+    ("Compose", [("enter", "send · queues while busy"), ("shift+enter", "new line"),
+                 ("ctrl+j  \\ enter", "new line"), ("↑ ↓", "earlier prompts"),
+                 ("ctrl+r", "search prompts"), ("ctrl+g", "write in $EDITOR"),
+                 ("ctrl+s", "stash the draft"), ("/ @ !", "commands, files, shell")]),
+    ("Run", [("esc", "stop the reply"), ("esc esc", "rewind · clear draft"),
+             ("shift+tab", "permission mode"), ("alt+p", "model"),
+             ("ctrl+o", "expand tool calls"), ("ctrl+c", "stop · clear · quit"),
+             ("ctrl+d ×2", "quit")]),
+    ("Move", [("ctrl+n", "new thread"), ("ctrl+p", "command palette"),
+              ("ctrl+x", "leader key"), ("pgup pgdn", "scroll"), ("ctrl+l", "redraw")]),
+]
 
-Messages sent while a turn runs are **queued** and go when it finishes.
-A bound thread runs as its account even while you switch the live one; `rules.json` in
-ccsm's folder takes globs (`{"project": "D:/work/*", "agent": "claude", "account": "work"}`).
-`↑` `↓` in the composer recall earlier prompts. `ctrl+p` lists every command.
-"""
-
-
-def bar(left: float, width: int = 8) -> Text:
-    filled = round(max(0.0, min(100.0, left)) / 100 * width)
-    colour = SAGE if left > 50 else AMBER if left > 15 else RED
-    return Text("▰" * filled, colour) + Text("▱" * (width - filled), "#4e4a47")
-
-
-def si(n: int) -> str:
-    return f"{n}" if n < 1000 else f"{n / 1000:.1f}k" if n < 1_000_000 else f"{n / 1e6:.1f}M"
-
-
-def age(ts: float) -> str:
-    d = max(0, time.time() - ts)
-    return "now" if d < 60 else f"{int(d // 60)}m" if d < 3600 else \
-        f"{int(d // 3600)}h" if d < 86400 else f"{int(d // 86400)}d"
-
-
-def elapsed(ts: float) -> str:
-    d = int(max(0, time.time() - ts))
-    return f"{d // 60}m{d % 60:02d}s" if d >= 60 else f"{d}s"
-
-
-# --- small screens -----------------------------------------------------------
-
-class Ask(ModalScreen[str]):
-    """One line of input: a name, or a confirmation."""
-
-    BINDINGS = [Binding("escape", "dismiss('')", "cancel")]
-
-    def __init__(self, question: str, value: str = "") -> None:
-        super().__init__()
-        self.question, self.value = question, value
-
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="modal"):
-            yield Label(self.question)
-            yield Input(value=self.value, id="answer")
-
-    @on(Input.Submitted)
-    def answered(self, event: Input.Submitted) -> None:
-        self.dismiss(event.value.strip())
-
-
-class Pick(ModalScreen[str]):
-    """A filterable list. With free_text, Enter on no match returns what was typed."""
-
-    BINDINGS = [Binding("escape", "dismiss('')", "cancel"),
-                Binding("down", "move(1)", show=False), Binding("up", "move(-1)", show=False)]
-
-    def __init__(self, title: str, items: list, free_text: bool = False) -> None:
-        super().__init__()
-        self.title_text, self.items, self.free_text = title, items, free_text
-
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="modal pick"):
-            yield Label(self.title_text)
-            yield Input(placeholder="type to filter" + (" or enter a name" if self.free_text
-                                                        else ""))
-            yield OptionList()
-
-    def on_mount(self) -> None:
-        self.refilter("")
-
-    @on(Input.Changed)
-    def changed(self, event: Input.Changed) -> None:
-        self.refilter(event.value)
-
-    def refilter(self, text: str) -> None:
-        box = self.query_one(OptionList)
-        box.clear_options()
-        needle = text.lower()
-        box.add_options([Option(label, id=key) for key, label in self.items
-                         if needle in f"{key} {label}".lower()])
-        if box.option_count:
-            box.highlighted = 0
-
-    def action_move(self, step: int) -> None:
-        box = self.query_one(OptionList)
-        if box.option_count:
-            box.highlighted = ((box.highlighted or 0) + step) % box.option_count
-
-    @on(Input.Submitted)
-    def submitted(self, event: Input.Submitted) -> None:
-        box = self.query_one(OptionList)
-        if box.option_count and box.highlighted is not None:
-            self.dismiss(box.get_option_at_index(box.highlighted).id)
-        elif self.free_text and event.value.strip():
-            self.dismiss(event.value.strip())
-
-    @on(OptionList.OptionSelected)
-    def chosen(self, event: OptionList.OptionSelected) -> None:
-        self.dismiss(event.option.id)
-
-
-class Composer(Input):
-    """The message box. Up / down walk back through earlier prompts."""
-
-    BINDINGS = [Binding("up", "recall(1)", show=False), Binding("down", "recall(-1)", show=False)]
-
-    def __init__(self, **kw) -> None:
-        super().__init__(**kw)
-        self.history: list[str] = []
-        self.pos = -1
-
-    def action_recall(self, step: int) -> None:
-        if not self.history:
-            return
-        self.pos = max(-1, min(len(self.history) - 1, self.pos + step))
-        self.value = self.history[self.pos] if self.pos >= 0 else ""
-        self.cursor_position = len(self.value)
-
-
-# --- the app -----------------------------------------------------------------
 
 class Harness(App):
     TITLE = "ccsm"
-    CSS = """
-    #side { width: 44; background: $surface; padding: 1 1 0 1; }
-    #brand { color: $primary; text-style: bold; }
-    #project { color: $text-muted; }
-    .section { color: $text-muted; margin-top: 1; }
-    #threads { height: 1fr; background: $surface; border: none; }
-    #accounts { height: auto; max-height: 14; background: $surface; border: none; }
-    #main { width: 1fr; }
-    #topbar { height: 1; padding: 0 2; background: $panel; }
-    #body { height: 1fr; }
-    #log { width: 1fr; padding: 0 2; }
-    #diffpane { width: 50%; display: none; border-left: tall $panel; }
-    #diffpane.open { display: block; }
-    #difftitle { height: 1; padding: 0 1; background: $panel; }
-    #diffscroll { padding: 0 1; }
-    .user { color: $secondary; margin-top: 1; text-style: bold; }
-    .who { color: $primary; }
-    Collapsible { border: none; padding: 0; margin: 0; background: $background; }
-    CollapsibleTitle { color: $text-muted; padding: 0; }
-    .tool { color: $text-muted; }
-    .note { color: $text-muted; text-style: italic; }
-    .error { color: $error; }
-    .footer { color: $text-muted; text-align: right; }
-    #composerbar { height: 1; padding: 0 2; color: $text-muted; }
-    #prompt { margin: 0 1; border: tall $primary 60%; }
-    #prompt:focus { border: tall $primary; }
-    Ask, Pick { align: center middle; }
-    .modal { width: 72; height: auto; max-height: 80%; border: thick $primary;
-             background: $surface; padding: 1 2; }
-    .pick OptionList { height: auto; max-height: 20; border: none; background: $surface; }
+    CSS = f"""
+    Screen {{ background: {BG}; }}
+    #side {{ width: 40; background: {SURFACE}; border-right: solid {LINE}; padding: 1 1 0 1; }}
+    #brand {{ height: 1; padding: 0 1; }}
+    #workspace, #search {{ height: 3; border: round {LINE}; padding: 0 1; margin-top: 1;
+                           background: {SURFACE}; }}
+    #workspace:hover, #search:hover {{ border: round {FAINT}; }}
+    .section {{ height: 1; padding: 0 1; margin-top: 1; }}
+    OptionList {{ background: {SURFACE}; border: none; padding: 0; scrollbar-size-vertical: 1; }}
+    OptionList:focus {{ border: none; }}
+    OptionList > .option-list--option-highlighted {{ background: {RAISED}; }}
+    #threads {{ height: 1fr; }}
+    #agents {{ height: auto; max-height: 8; }}
+    #accounts {{ height: auto; max-height: 16; }}
+    #main {{ width: 1fr; }}
+    #header {{ height: auto; padding: 1 3 0 3; border-bottom: solid {LINE}; }}
+    #title {{ width: 1fr; height: 2; }}
+    #status {{ width: auto; height: 1; padding: 0 2; margin-top: 1; }}
+    #tabs {{ width: auto; height: 1; margin: 1 0 1 0; background: {PANEL}; }}
+    #tabs Chip {{ width: auto; padding: 0 1; color: {MUTED}; }}
+    #tabs Chip:hover {{ color: {TEXT}; }}
+    #tabs Chip.on {{ background: {TEXT}; color: {BG}; text-style: bold; }}
+    #body {{ height: 1fr; }}
+    #log {{ width: 1fr; padding: 0 3; }}
+    #diffpane {{ width: 50%; display: none; border-left: solid {LINE}; }}
+    #diffpane.open {{ display: block; }}
+    #difftitle {{ height: 1; padding: 0 1; background: {PANEL}; }}
+    #diffscroll {{ padding: 0 1; }}
+    #card {{ height: auto; margin: 0 2; border: round {LINE}; background: {PANEL};
+             padding: 0 1; }}
+    #card:focus-within {{ border: round {ACCENT} 70%; }}
+    #card.shell {{ border: round {WARN}; }}
+    #menu {{ display: none; height: auto; max-height: 10; background: {PANEL};
+             border-bottom: solid {LINE}; }}
+    #menu.open {{ display: block; }}
+    #menu > .option-list--option-highlighted {{ background: {RAISED}; }}
+    #prompt {{ height: auto; min-height: 2; max-height: 12; background: {PANEL}; border: none;
+               padding: 0; }}
+    #row {{ height: 1; margin-top: 1; }}
+    #row Chip {{ width: auto; margin-right: 1; color: {MUTED}; }}
+    #row Chip:hover {{ color: {TEXT}; }}
+    #c-add {{ background: {RAISED}; color: {TEXT}; }}
+    #c-state {{ width: 1fr; }}
+    #row .seg {{ margin: 0; padding: 0 1; background: {RAISED}; }}
+    #row .seg.on {{ background: {TEXT}; color: {BG}; text-style: bold; }}
+    #row .seg.on.danger {{ background: {ERR}; }}
+    #c-send {{ margin-left: 2; background: {OK}; color: {BG}; text-style: bold; }}
+    #c-send.stop {{ background: {ERR}; }}
+    #hints {{ height: 1; padding: 0 3; }}
+    .user {{ background: {PANEL}; border-left: tall {ACCENT}; padding: 0 1; margin-top: 1;
+             color: {TEXT}; }}
+    .who {{ margin-top: 1; }}
+    .footer {{ margin-bottom: 1; }}
+    .note {{ color: {MUTED}; }}
+    .error {{ color: {ERR}; }}
+    Markdown {{ background: {BG}; margin: 0; padding: 0; }}
+    Collapsible {{ border: none; padding: 0; margin: 0; background: {BG}; }}
+    CollapsibleTitle {{ color: {MUTED}; padding: 0; }}
+    CollapsibleTitle:hover {{ color: {TEXT}; background: {BG}; }}
+    .tool {{ color: {MUTED}; padding-left: 2; }}
+    #home {{ height: auto; padding: 2 0 1 0; }}
+    .hero {{ height: auto; }}
+    #starters {{ height: auto; margin-top: 1; }}
+    #starters Chip {{ width: auto; border: round {LINE}; padding: 0 1; margin-right: 1;
+                      color: {MUTED}; }}
+    #starters Chip:hover {{ border: round {ACCENT}; color: {TEXT}; }}
+    .stats {{ height: auto; margin-top: 2; }}
+    .panel {{ height: auto; border: round {LINE}; padding: 0 1; margin-top: 1;
+              border-title-color: {MUTED}; }}
+    .rooms {{ height: auto; }}
+    .room {{ width: 1fr; height: auto; border: round {LINE}; padding: 0 1; margin: 1 1 0 0;
+             border-title-color: {MUTED}; }}
+    .bignum {{ height: 3; }}
+    .bignum Digits {{ width: auto; color: {TEXT}; }}
+    .bignum Static {{ width: auto; padding: 1 0 0 1; color: {MUTED}; }}
+    Ask, Pick, Keys {{ align: center middle; background: {BG} 70%; }}
+    .modal {{ width: 76; height: auto; max-height: 85%; border: round {ACCENT} 60%;
+              background: {SURFACE}; padding: 1 2; }}
+    .modal-title {{ text-style: bold; color: {TEXT}; margin-bottom: 1; }}
+    .keys {{ width: 100; }}
+    .keys Horizontal {{ height: auto; }}
+    .keys Horizontal Static {{ width: 1fr; }}
+    .pick Input, .modal Input {{ border: round {LINE}; background: {BG}; }}
+    .pick OptionList {{ height: auto; max-height: 20; margin-top: 1; }}
+    .muted {{ color: {MUTED}; }}
     """
     BINDINGS = [
-        Binding("ctrl+n", "new_thread", "new"),
-        Binding("ctrl+g", "pick_agent", "agent"),
-        Binding("ctrl+f", "pick_model", "model"),
-        Binding("ctrl+t", "cycle_mode", "mode"),
-        Binding("ctrl+b", "cycle_diff", "diff"),
-        Binding("ctrl+r", "redeem", "redeem"),
-        Binding("ctrl+l", "limits", "limits"),
-        Binding("ctrl+o", "open_agent", "open"),
-        Binding("escape", "cancel", "stop", show=False),
+        Binding("ctrl+c", "ctrl_c", show=False, priority=True),
+        Binding("ctrl+x", "leader", show=False, priority=True),
+        Binding("shift+tab", "cycle_mode", show=False, priority=True),
+        Binding("ctrl+n", "new_thread", show=False),
+        Binding("ctrl+r", "search_history", show=False),
+        Binding("ctrl+o", "toggle_tools", show=False),
+        Binding("ctrl+g", "editor", show=False),
+        Binding("ctrl+l", "redraw", show=False),
+        Binding("ctrl+s", "stash", show=False),
+        Binding("alt+p", "pick_model", show=False),
+        Binding("alt+m", "cycle_mode", show=False),
+        Binding("escape", "escape", show=False),
     ]
 
     def __init__(self, cwd=None) -> None:
@@ -238,11 +241,21 @@ class Harness(App):
         self.live: dict = {}             # thread id -> Thread with a turn in flight
         self._accounts: dict = {}
         self.homes: dict = {}            # thread id -> env of the account home its turn uses
+        self.redo_points: dict = {}      # thread id -> checkpoint taken before an undo/rewind
         self.diff_scope = None           # None, "turn", "uncommitted"
         self.diff_text = ""
         self.md = None
         self.group = None
         self.seen_notes: set = set()
+        self.verbose = False             # ctrl+o: tool calls expanded
+        self.order: list = []            # thread ids as the sidebar lists them
+        self.menu_items: list = []       # (id, needs_arg) for the / and @ menu
+        self.menu_kind = ""
+        self.menu_span = None
+        self._files: dict = {}           # cwd -> (time, [paths])
+        self._stash = ""
+        self._last = {}                  # key -> time, for double presses
+        self._hint, self._hint_until = "", 0.0
         self.thread = self.draft()
 
     # -- prefs / threads
@@ -299,24 +312,48 @@ class Harness(App):
     def compose(self) -> ComposeResult:
         with Horizontal():
             with Vertical(id="side"):
-                yield Static(f"ccsm  [dim]v{__version__}[/]", id="brand")
-                yield Static(os.path.basename(self.project) or self.project, id="project")
-                yield Label("THREADS", classes="section")
+                yield Chip(Text("✳  ", ACCENT) + Text(spaced("ccsm"), f"bold {TEXT}")
+                           + Text(f"   v{__version__}", FAINT), id="brand",
+                           action="app.shortcuts")
+                yield Chip(id="workspace", action="app.pick_project")
+                yield Chip(Text("⌕  search threads & commands", MUTED)
+                           + Text("  ctrl+p", FAINT), id="search", action="app.command_palette")
+                yield Static(id="threads-title", classes="section")
                 yield OptionList(id="threads")
-                yield Label("ACCOUNTS", classes="section", id="accounts-title")
+                yield Static(Text("AGENTS", MUTED), classes="section")
+                yield OptionList(id="agents")
+                yield Static(id="accounts-title", classes="section")
                 yield OptionList(id="accounts")
             with Vertical(id="main"):
-                yield Static(id="topbar")
+                with Horizontal(id="header"):
+                    yield Static(id="title")
+                    yield Static(id="status")
+                    with Horizontal(id="tabs"):
+                        yield Chip("chat", id="tab-chat", action="app.scope('')")
+                        yield Chip("turn diff", id="tab-turn", action="app.scope('turn')")
+                        yield Chip("all changes", id="tab-uncommitted",
+                                   action="app.scope('uncommitted')")
                 with Horizontal(id="body"):
                     yield VerticalScroll(id="log")
                     with Vertical(id="diffpane"):
                         yield Static(id="difftitle")
                         with VerticalScroll(id="diffscroll"):
                             yield Static(id="diff")
-                yield Static(id="composerbar")
-                yield Composer(placeholder="ask anything · /help · ctrl+p for every command",
-                               id="prompt")
-        yield Footer()
+                with Vertical(id="card"):
+                    yield OptionList(id="menu")
+                    yield Composer(id="prompt",
+                                   placeholder="Ask anything   / commands   @ files   ! shell")
+                    with Horizontal(id="row"):
+                        yield Chip(" + ", id="c-add", action="app.mention")
+                        yield Chip(id="c-agent", action="app.pick_agent")
+                        yield Chip(id="c-model", action="app.pick_model")
+                        yield Chip(id="c-account", action="app.pick_account")
+                        yield Static(id="c-state")
+                        for m in ag.MODES:
+                            yield Chip(MODE_SHORT[m], id=f"m-{m}", classes="seg",
+                                       action=f"app.mode('{m}')")
+                        yield Chip(" ↑ ", id="c-send", action="app.send_button")
+                yield Static(id="hints")
 
     async def on_mount(self) -> None:
         self.register_theme(THEME)
@@ -334,6 +371,7 @@ class Harness(App):
         if self.running:
             self.refresh_threads(cached=True)
             self.refresh_bars()
+        self.refresh_hints()
 
     # -- sidebar
 
@@ -342,15 +380,16 @@ class Harness(App):
         threads = self.threads(cached)
         working = [t for t in threads if t.id in self.running]
         rest = [t for t in threads if t.id not in self.running]
+        self.order = [t.id for t in working + rest]
+        title = Text("THREADS", MUTED)
+        count = f"{len(working)} working · {len(threads)}" if working else str(len(threads))
+        self.query_one("#threads-title", Static).update(
+            title + Text(count.rjust(35 - len(title)), FAINT))
         options = []
         if not self.thread.turns:
-            options.append(Option(Text("+ new thread", f"bold {ACCENT}"), id=self.thread.id))
-        if working:
-            options.append(Option(Text("WORKING", MUTED), disabled=True))
-            options += [Option(self._thread_label(t), id=t.id) for t in working]
-            if rest:
-                options.append(Option(Text("RECENT", MUTED), disabled=True))
-        options += [Option(self._thread_label(t), id=t.id) for t in rest]
+            options.append(Option(Text("+ ", ACCENT) + Text("New thread", f"bold {TEXT}")
+                                  + Text("ctrl+n".rjust(22), FAINT), id=self.thread.id))
+        options += [Option(self._thread_label(t), id=t.id) for t in working + rest]
         box.clear_options()
         box.add_options(options)
         for i in range(box.option_count):
@@ -359,22 +398,37 @@ class Harness(App):
 
     def _thread_label(self, t) -> Text:
         current = t.id == self.thread.id
-        text = Text("◆ " if t.pinned else "  ", ACCENT)
-        title = t.title if len(t.title) <= 26 else t.title[:25] + "…"
-        text += Text(f"{title:<27}", f"bold {SAND}" if current else "")
+        g, colour = glyph(t.agent)
+        title = ("◆ " if t.pinned else "") + " ".join(t.title.split())
+        title = title if len(title) <= 24 else title[:23] + "…"
+        text = Text(f"{g} ", colour) + Text(f"{title:<25}", f"bold {TEXT}" if current else TEXT)
         if t.id in self.running and t.turns:
-            text += Text(f"● {elapsed(t.turns[-1].started)}", ACCENT)
             queued = len(self.queues.get(t.id, []))
-            if queued:
-                text += Text(f" +{queued}", MUTED)
+            right = f"● {elapsed(t.turns[-1].started)}" + (f" +{queued}" if queued else "")
+            text += Text(right.rjust(9), ACCENT)
         else:
             last = t.turns[-1].status if t.turns else ""
-            text += Text({"error": "✗ ", "stopped": "■ "}.get(last, "  "),
-                         RED if last == "error" else MUTED)
-            text += Text(age(t.updated), MUTED)
-        text += Text(f"\n    {self.agent_of(t).name}" + (f" · {t.branch}" if t.workspace else ""),
-                     MUTED)
+            mark = {"error": "✕ ", "stopped": "■ ", "reverted": "↺ "}.get(last, "")
+            text += Text((mark + age(t.updated)).rjust(9), ERR if last == "error" else MUTED)
+        if t.workspace:
+            text += Text(f"\n  ⎇ {t.branch}", FAINT)
         return text
+
+    def refresh_agents(self) -> None:
+        box = self.query_one("#agents", OptionList)
+        box.clear_options()
+        for a in self.agents:
+            g, colour = glyph(a.id)
+            mine = a.id == self.thread.agent
+            label = Text(f"{g} ", colour) + Text(f"{a.name:<18}", f"bold {TEXT}" if mine else
+                                                 TEXT if self.installed[a.id] else FAINT)
+            state = ("this thread" if mine else "ready" if a.chat else "launch only") \
+                if self.installed[a.id] else "not installed"
+            label += Text(state.rjust(16), ACCENT if mine else FAINT)
+            box.add_option(Option(label, id=a.id, disabled=not self.installed[a.id]))
+        index = next((i for i, a in enumerate(self.agents) if a.id == self.thread.agent), None)
+        if index is not None:
+            box.highlighted = index
 
     def accounts_of(self, agent):
         if agent.id not in self._accounts:
@@ -387,25 +441,30 @@ class Harness(App):
 
     def _account_label(self, p, live, windows, bound=None) -> Text:
         active = live is not None and live.id == p.id
-        text = Text("● " if active else "  ", ACCENT)
-        text += Text(f"{p.name:<12}", "bold" if active else "")
-        text += Text(f" {mask_email(p.email)}", MUTED)
+        text = Text("● " if active else "○ ", OK if active else FAINT)
+        text += Text(p.name, f"bold {TEXT}" if active else TEXT)
+        if p.plan:
+            text += Text(f" {p.plan}", MUTED)
+        if active:
+            text += Text("  ") + chip("live", BG, OK)
         if bound is not None and bound.id == p.id:
-            text += Text("  ◆ this thread", SAGE)
+            text += Text("  ") + chip("this thread", BG, ACCENT)
+        text += Text(f"\n  {mask_email(p.email)}", FAINT)
         for w in windows:
             reset = w.get("resets_at") and w["resets_at"] <= time.time()
             left = 100.0 if reset else max(0.0, 100.0 - w["used"])
-            text += Text(f"\n  {w['label']:<5}") + bar(left)
-            text += Text(" ready - it reset", SAGE) if reset else \
-                Text(f" {left:3.0f}% left" + (f" ↻ {clock(w['resets_at'])}"
-                                             if w.get("resets_at") else ""), MUTED)
+            text += Text(f"\n  {w['label']:<5}", MUTED) + meter(left, 14)
+            text += Text(" reset", OK) if reset else Text(f" {left:3.0f}%", TEXT)
+            if w.get("resets_at") and not reset:
+                text += Text(f" ↻{clock(w['resets_at'])}", FAINT)
         return text
 
     def refresh_accounts(self) -> None:
         box = self.query_one("#accounts", OptionList)
         box.clear_options()
         a, acc = self.agent, self.accounts
-        self.query_one("#accounts-title", Label).update(f"ACCOUNTS · {a.name}")
+        self.query_one("#accounts-title", Static).update(
+            Text("ACCOUNTS", MUTED) + Text(f" · {a.name}", FAINT))
         if not self.installed[a.id]:
             box.add_option(Option(Text(f"{a.name} is not installed", MUTED), disabled=True))
         elif a.accounts_cmd:
@@ -422,7 +481,7 @@ class Harness(App):
                                       id=p.id))
             if acc.live_present() and live is None:
                 box.add_option(Option(Text("⚠ signed in as an account ccsm doesn't\n"
-                                           "  hold - /adopt <name> keeps it", AMBER),
+                                           "  hold - /adopt <name> keeps it", WARN),
                                       disabled=True))
             elif not acc.profiles.profiles:
                 box.add_option(Option(Text("/adopt <name> keeps the signed-in account\n"
@@ -431,37 +490,85 @@ class Harness(App):
 
     def refresh_bars(self) -> None:
         t, a = self.thread, self.agent
-        top = Text(t.title, "bold")
-        where = f"worktree {t.branch}" if t.workspace else (t.branch or "no git")
-        top += Text(f"  ·  {where}", MUTED)
+        g, colour = glyph(a.id)
+        where = f"⎇ {t.branch} (worktree)" if t.workspace else \
+            (f"⎇ {t.branch}" if t.branch else "no git")
+        title = Text(t.title if t.turns else "New thread", f"bold {TEXT}") + "\n"
+        sub = Text(f"{g} {a.name}", colour) + Text(f" · {t.model or 'default model'}", MUTED)
+        if t.turns:
+            sub += Text(f" · {len(t.turns)} turn{'s' if len(t.turns) > 1 else ''}", MUTED)
         tokens, ctx = t.tokens(), t.context()
         if tokens:
-            top += Text(f"  ·  {si(tokens)} tokens", MUTED)
+            sub += Text(f" · {si(tokens)} tokens", MUTED)
         if ctx:
-            top += Text(f"  ·  context {si(ctx)}", MUTED)
-        self.query_one("#topbar", Static).update(top)
+            sub += Text(f" · context {si(ctx)}", MUTED)
+        sub += Text(f" · {where}", FAINT)
+        self.query_one("#title", Static).update(title + sub)
 
-        acc = self.accounts
-        live = acc.live_owner() if acc and self.installed[a.id] else None
-        mode = Text(ag.MODE_NAMES[t.mode], RED if t.mode == "full" else
-                    SAGE if t.mode == "plan" else SAND)
-        line = Text(a.name, f"bold {ACCENT}") + Text(" ^g", MUTED)
-        line += Text(f"  {t.model or 'default model'}", SAND) + Text(" ^f", MUTED)
-        line += Text("  ") + mode + Text(" ^t", MUTED)
-        bound, why = bound_profile(acc, t, a.id) if self.installed[a.id] else (None, None)
-        if bound:
-            line += Text(f"  as {bound.name}", SAGE) + Text(f" ({why})", MUTED)
-        elif live:
-            line += Text(f"  as {live.name}", MUTED)
-        if t.id in self.running and t.turns:
-            line += Text(f"   ● working {elapsed(t.turns[-1].started)} · esc stops", ACCENT)
-            queued = len(self.queues.get(t.id, []))
+        running = t.id in self.running and t.turns
+        queued = len(self.queues.get(t.id, []))
+        state = Text()
+        if running:
+            state = Text(f"● working {elapsed(t.turns[-1].started)}", ACCENT)
             if queued:
-                line += Text(f" · {queued} queued", AMBER)
-        self.query_one("#composerbar", Static).update(line)
+                state += Text(f" · {queued} queued", WARN)
+        self.query_one("#status", Static).update(state)
+        self.query_one("#c-state", Static).update(
+            Text(f"  {queued} queued", WARN) if queued else Text(""))
+        for scope in ("chat", "turn", "uncommitted"):
+            self.query_one(f"#tab-{scope}").set_class(
+                (self.diff_scope or "chat") == scope, "on")
+
+        self.query_one("#c-agent", Chip).update(Text(f"{g} ", colour) + Text(a.name, TEXT)
+                                                + Text(" ▾", FAINT))
+        self.query_one("#c-model", Chip).update(Text(t.model or "default model")
+                                                + Text(" ▾", FAINT))
+        acc = self.accounts if self.installed[a.id] else None
+        bound, why = bound_profile(acc, t, a.id)
+        live = acc.live_owner() if acc else None
+        who = Text(f"as {bound.name}", OK) + Text(f" · {why}", FAINT) if bound else \
+            Text(f"as {live.name}", MUTED) if live else Text("")
+        self.query_one("#c-account", Chip).update(who)
+        for m in ag.MODES:
+            seg = self.query_one(f"#m-{m}")
+            seg.set_class(m == t.mode, "on")
+            seg.set_class(m == "full", "danger")
+        send = self.query_one("#c-send", Chip)
+        send.update(" ■ " if running else " ↑ ")
+        send.set_class(bool(running), "stop")
+        self.query_one("#workspace", Chip).update(
+            Text("▣ ", ACCENT) + Text(os.path.basename(self.project) or self.project,
+                                      f"bold {TEXT}")
+            + Text(f"  {where}", FAINT) + Text("  ⇅", MUTED))
+        self.refresh_hints()
+
+    def hint(self, message: str, seconds: float = 2.5) -> None:
+        self._hint, self._hint_until = message, time.time() + seconds
+        self.refresh_hints()
+
+    def refresh_hints(self) -> None:
+        if self._hint and time.time() < self._hint_until:
+            self.query_one("#hints", Static).update(Text(self._hint, WARN))
+            return
+        if self.menu_open():
+            keys = [("↑↓", "choose"), ("tab", "complete"), ("enter", "run"), ("esc", "close")]
+        elif self.thread.id in self.running:
+            keys = [("esc", "stop"), ("enter", "queue a message"), ("ctrl+o", "tool calls"),
+                    ("ctrl+x", "leader"), ("ctrl+p", "commands")]
+        elif self.composer.text.startswith("!"):
+            keys = [("enter", f"run in {os.path.basename(self.thread.cwd)}"), ("esc esc", "clear")]
+        else:
+            keys = [("enter", "send"), ("shift+enter", "new line"), ("shift+tab", "mode"),
+                    ("esc esc", "rewind"), ("ctrl+x", "leader"), ("ctrl+p", "commands"),
+                    ("?", "shortcuts")]
+        text = Text()
+        for key, what in keys:
+            text += Text(key, MUTED) + Text(f" {what}  ", FAINT)
+        self.query_one("#hints", Static).update(text)
 
     def refresh_side(self) -> None:
         self.refresh_threads()
+        self.refresh_agents()
         self.refresh_accounts()
         self.refresh_bars()
 
@@ -477,12 +584,114 @@ class Harness(App):
         if found:
             await self.show_thread(found)
 
+    @on(OptionList.OptionSelected, "#agents")
+    def agent_chosen(self, event: OptionList.OptionSelected) -> None:
+        self.set_agent(event.option.id)
+        self.composer.focus()
+
     @on(OptionList.OptionSelected, "#accounts")
     def account_chosen(self, event: OptionList.OptionSelected) -> None:
         acc = self.accounts
         profile = acc.profiles.get(event.option.id) if acc else None
         if profile:
             self.do_switch(profile)
+
+    # -- the home view: what a new thread shows
+
+    async def show_home(self) -> None:
+        t, a = self.thread, self.agent
+        g, colour = glyph(a.id)
+        acc = self.accounts if self.installed[a.id] else None
+        bound, _ = bound_profile(acc, t, a.id)
+        live = bound or (acc.live_owner() if acc else None)
+        line = Text(os.path.basename(self.project), MUTED)
+        if t.branch:
+            line += Text(f" · ⎇ {t.branch}", FAINT)
+        line += Text(" · ", FAINT) + Text(f"{g} {a.name}", colour)
+        if live:
+            line += Text(f" as {live.name}", MUTED)
+        line += Text(f" · {MODE_SHORT[t.mode]}", MUTED)
+        home = Vertical(
+            Static(Text("✳", f"bold {ACCENT}"), classes="hero"),
+            Static(Text("\nWhat are we building?", f"bold {TEXT}"), classes="hero"),
+            Static(line, classes="hero"),
+            Horizontal(*[Chip(label, action=f"app.starter({i})")
+                         for i, (label, _) in enumerate(STARTERS)], id="starters"),
+            *self.overview(),
+            id="home")
+        await self.log_view.mount(home)
+
+    def overview(self) -> list:
+        """[ stats ], tokens per hour by agent for the last day, and room left per agent."""
+        now, hours = time.time(), 24
+        every = {t.id: t for t in self.store.list(None)}
+        every.update(self.live)
+        series, turns = {}, 0
+        for t in every.values():
+            for turn in t.turns:
+                ago = int((now - turn.started) // 3600)
+                if 0 <= ago < hours:
+                    turns += 1
+                    used = sum(int(v) for k, v in turn.events
+                               if k == "usage" and isinstance(v, (int, float)))
+                    series.setdefault(turn.agent, [0] * hours)[hours - 1 - ago] += used
+        tokens = sum(sum(v) for v in series.values())
+        stats = Text("  ").join([bracket("threads", len(every)),
+                                 bracket("working", len(self.running)),
+                                 bracket("turns · 24h", turns),
+                                 bracket("tokens · 24h", si(tokens))])
+        out = [Static(stats, classes="stats")]
+
+        names = {a.id: a.name for a in self.agents}
+        ranked = sorted(series, key=lambda k: -sum(series[k]))
+        colours = {k: RAMP[i % len(RAMP)] for i, k in enumerate(ranked)}
+        if tokens:
+            legend = Text()
+            for k in ranked:
+                legend += Text("[ ", FAINT) + Text("■ ", colours[k]) + \
+                    Text(f"{names.get(k, k)}  {si(sum(series[k]))}", MUTED) + Text(" ]  ", FAINT)
+            axis = "".join(f"{label:<12}" for label in ("-24h", "-18h", "-12h", "-6h"))
+            parts = [Static(legend), Static(chart({k: series[k] for k in ranked}, colours)),
+                     Static(Text(axis + "now", FAINT))]
+        else:
+            parts = [Static(Text("No turns in the last 24 hours yet - the chart fills in as "
+                                 "agents work.", MUTED))]
+        breakdown = Vertical(*parts, classes="panel")
+        breakdown.border_title = "BREAKDOWN · tokens per hour · last 24h"
+        out.append(breakdown)
+
+        rooms = []
+        for agent in self.agents:
+            acc = self.accounts_of(agent) if self.installed[agent.id] else None
+            if acc is None or not acc.profiles.profiles:
+                continue
+            live = acc.live_owner()
+            windows = acc.windows(live) if live else []
+            left = room(windows)
+            head = chip(live.name if live else "no account", TEXT, RAISED)
+            if live and live.plan:
+                head += Text(" ") + chip(live.plan, MUTED, RAISED)
+            kids = [Static(head)]
+            if left is None:
+                kids.append(Static(Text("\nno reading yet\n", MUTED)))
+            else:
+                kids.append(Horizontal(Digits(f"{left:.0f}"), Static("% left"),
+                                       classes="bignum"))
+                kids.append(Static(meter(left, 24)))
+                detail = Text()
+                for w in windows:
+                    w_left = room([w])
+                    detail += Text(f"{w['label']} {w_left:.0f}%", MUTED)
+                    if w.get("resets_at") and w["resets_at"] > time.time():
+                        detail += Text(f" ↻{clock(w['resets_at'])}", FAINT)
+                    detail += Text("   ")
+                kids.append(Static(detail))
+            card = Vertical(*kids, classes="room")
+            card.border_title = f"{glyph(agent.id)[0]} {agent.name}"
+            rooms.append(card)
+        if rooms:
+            out.append(Horizontal(*rooms[:3], classes="rooms"))
+        return out
 
     # -- transcript
 
@@ -492,17 +701,14 @@ class Harness(App):
         await self.log_view.remove_children()
         self.seen_notes = set()
         if not thread.turns:
-            await self.log_view.mount(Markdown(
-                f"### What should {self.agent.name} work on?\n\n"
-                f"`ctrl+g` agent · `ctrl+f` model · `ctrl+t` permissions · `/worktree` its own "
-                f"branch · `!cmd` shell · `/help` everything", id="empty"))
+            await self.show_home()
         for turn in thread.turns:
             await self.show_turn_head(turn)
             for kind, value in turn.events:
                 await self.show(kind, value)
             if turn.status != "running":
                 await self.show_turn_foot(turn)
-        self.composer.history = [t.prompt for t in reversed(thread.turns)]
+        self.composer.prompts = [t.prompt for t in reversed(thread.turns)]
         self.composer.pos = -1
         self.refresh_side()
         if self.diff_scope:
@@ -511,15 +717,19 @@ class Harness(App):
     async def show_turn_head(self, turn) -> None:
         self.md = self.group = None
         agent = next((a for a in self.agents if a.id == turn.agent), None)
-        head = Text(agent.name if agent else turn.agent, f"bold {ACCENT}")
+        g, colour = glyph(turn.agent)
+        head = Text(f"{g} ", colour) + Text(agent.name if agent else turn.agent,
+                                            f"bold {colour}")
         if turn.model:
             head += Text(f" · {turn.model}", MUTED)
-        head += Text(f" · {ag.MODE_NAMES.get(turn.mode, turn.mode)}", MUTED)
-        await self.log_view.mount(Static(Text(f"› {turn.prompt}"), classes="user"),
+        head += Text(f" · {MODE_SHORT.get(turn.mode, turn.mode)}", FAINT)
+        await self.log_view.mount(Static(Text(turn.prompt), classes="user"),
                                   Static(head, classes="who"))
 
     async def show_turn_foot(self, turn) -> None:
         self.md = self.group = None
+        icon = {"done": ("✓", OK), "error": ("✕", ERR), "stopped": ("■", WARN),
+                "reverted": ("↺", MUTED)}.get(turn.status, ("·", MUTED))
         parts = []
         if turn.ended:
             parts.append(f"{turn.ended - turn.started:.1f}s")
@@ -527,10 +737,10 @@ class Harness(App):
         if tokens:
             parts.append(f"{si(tokens)} tokens")
         parts += [str(v) for k, v in turn.events if k == "diffstat"]
-        if turn.status in ("stopped", "reverted"):
+        if turn.status in ("stopped", "reverted", "error"):
             parts.append(turn.status)
-        if parts:
-            await self.log_view.mount(Static(" · ".join(parts), classes="footer"))
+        await self.log_view.mount(Static(Text(f"{icon[0]} ", icon[1])
+                                         + Text(" · ".join(parts), MUTED), classes="footer"))
 
     async def show(self, kind: str, value) -> None:
         if kind == "text":
@@ -543,12 +753,13 @@ class Harness(App):
             value = self.relative(str(value))
             self.md = None
             if self.group is None:
-                self.group = Collapsible(title="", collapsed=True)
+                self.group = Collapsible(title="", collapsed=not self.verbose,
+                                         collapsed_symbol="▸", expanded_symbol="▾")
                 self.group.count = 0
                 await self.log_view.mount(self.group)
             self.group.count += 1
             n = self.group.count
-            self.group.title = f"⚙ {n} tool call{'s' if n > 1 else ''} · {value}"[:110]
+            self.group.title = f"{n} tool call{'s' if n > 1 else ''} · {value}"[:110]
             await self.group.query_one(Collapsible.Contents).mount(
                 Static(Text(str(value)), classes="tool"))
         elif kind in ("note", "error"):
@@ -556,7 +767,7 @@ class Harness(App):
                 return
             self.seen_notes.add(value)
             self.md = self.group = None
-            mark = "· " if kind == "note" else "✗ "
+            mark = "· " if kind == "note" else "✕ "
             await self.log_view.mount(Static(Text(mark + str(value)), classes=kind))
 
     def relative(self, text: str) -> str:
@@ -570,37 +781,125 @@ class Harness(App):
         widget = Markdown(text) if kind == "md" else Static(Text(text), classes=kind)
         await self.log_view.mount(widget)
 
+    # -- the composer: / and @ menu
+
+    def menu_open(self) -> bool:
+        return bool(self.menu_items)
+
+    def menu_close(self) -> None:
+        self.menu_items, self.menu_kind = [], ""
+        self.query_one("#menu").set_class(False, "open")
+        self.refresh_hints()
+
+    def files_for(self, cwd: str) -> list:
+        at, found = self._files.get(cwd, (0.0, []))
+        if time.time() - at > 30:
+            try:
+                found = gitops.files(cwd)
+            except (gitops.GitError, OSError):
+                found = []
+            self._files[cwd] = (time.time(), found)
+        return found
+
+    @on(TextArea.Changed, "#prompt")
+    def composer_changed(self, event: TextArea.Changed) -> None:
+        text = self.composer.text
+        self.query_one("#card").set_class(text.startswith("!"), "shell")
+        options = []
+        if text.startswith("/") and not re.search(r"\s", text):
+            word = text[1:].lower()
+            names = [s for s in SLASH if s[0].startswith(word)]
+            names += [(alias, False, f"→ /{to}") for alias, to in ALIASES.items()
+                      if alias.startswith(word) and word]
+            names.sort(key=lambda s: s[0] != word)
+            options = [(f"/{n}", needs, Text(f"/{n:<11}", f"bold {TEXT}") + Text(what, MUTED))
+                       for n, needs, what in names]
+            self.menu_kind = "slash"
+        else:
+            row, col = self.composer.cursor_location
+            before = self.composer.document.get_line(row)[:col]
+            m = re.search(r"(?:^|\s)@([\w./\\-]*)$", before)
+            if m:
+                needle = m.group(1).lower().replace("\\", "/")
+                paths = self.files_for(self.thread.cwd)
+                hits = [p for p in paths if needle in p.lower()]
+                hits.sort(key=lambda p: (not os.path.basename(p).lower().startswith(needle),
+                                         len(p)))
+                options = [(f"@{p}", False, Text(f"@{p}", TEXT)) for p in hits[:40]]
+                self.menu_kind = "file"
+                self.menu_span = (row, col - len(m.group(1)) - 1, col)
+        menu = self.query_one("#menu", OptionList)
+        menu.clear_options()
+        self.menu_items = [(key, needs) for key, needs, _ in options]
+        menu.add_options([Option(label, id=key) for key, _, label in options])
+        if options:
+            menu.highlighted = 0
+        menu.set_class(bool(options), "open")
+        self.refresh_hints()
+
+    def menu_move(self, step: int) -> None:
+        menu = self.query_one("#menu", OptionList)
+        if menu.option_count:
+            menu.highlighted = ((menu.highlighted or 0) + step) % menu.option_count
+
+    def menu_accept(self, submit: bool) -> None:
+        menu = self.query_one("#menu", OptionList)
+        if not self.menu_items or menu.highlighted is None:
+            return
+        key, needs = self.menu_items[menu.highlighted]
+        kind = self.menu_kind
+        self.menu_close()
+        if kind == "file":
+            row, start, end = self.menu_span
+            self.composer.replace(key + " ", (row, start), (row, end))
+        elif needs or not submit:
+            self.composer.value = key + (" " if needs else "")
+        else:
+            self.composer.value = ""
+            self.run_worker(self.submit_text(key))
+
+    @on(OptionList.OptionSelected, "#menu")
+    def menu_clicked(self, event: OptionList.OptionSelected) -> None:
+        self.query_one("#menu", OptionList).highlighted = event.option_index
+        self.menu_accept(submit=True)
+        self.composer.focus()
+
     # -- sending
 
-    @on(Input.Submitted, "#prompt")
-    async def submitted(self, event: Input.Submitted) -> None:
-        text = event.value.strip()
+    @on(Composer.Submitted)
+    async def submitted(self, event: Composer.Submitted) -> None:
+        await self.submit_text(event.text)
+
+    async def submit_text(self, raw: str) -> None:
+        text = raw.strip()
         if not text:
             return
-        event.input.value = ""
+        self.composer.value = ""
         self.composer.pos = -1
+        self.menu_close()
         if text.startswith("/"):
             await self.slash(text)
         elif text.startswith("!"):
             self.run_shell(text[1:].strip())
         else:
-            if not self.composer.history or self.composer.history[0] != text:
-                self.composer.history.insert(0, text)
+            if not self.composer.prompts or self.composer.prompts[0] != text:
+                self.composer.prompts.insert(0, text)
             await self.send(self.thread, text)
 
     async def send(self, thread, text: str) -> None:
         agent = self.agent_of(thread)
         if thread.id in self.running:
             self.queues.setdefault(thread.id, []).append(text)
-            self.notify(f"queued - sent when {agent.name} finishes")
+            self.hint(f"queued - sent when {agent.name} finishes")
             self.refresh_side()
             return
         if not self.installed[agent.id]:
-            self.notify(f"{agent.name} is not installed - ctrl+g picks another agent",
+            self.notify(f"{agent.name} is not installed - ctrl+x a picks another agent",
                         severity="error")
             return
         if agent.chat is None:
-            self.notify(f"{agent.name} has no headless mode - ctrl+o opens it", severity="warning")
+            self.notify(f"{agent.name} has no headless mode - ctrl+x o opens it",
+                        severity="warning")
             return
         prompt = text
         last = thread.turns[-1] if thread.turns else None
@@ -612,8 +911,8 @@ class Harness(App):
                       "Transcript so far:\n\n" + thread.transcript() + "\n\n---\n\n" + prompt)
         thread.handoff = False
         if thread is self.thread:
-            for empty in self.query("#empty"):
-                await empty.remove()
+            for home in self.query("#home"):
+                await home.remove()
         turn = thread.start(text)
         self.prefs.update(agent=thread.agent, mode=thread.mode)
         self._save_prefs()
@@ -710,6 +1009,13 @@ class Harness(App):
             self.queues.pop(self.thread.id, None)
             proc.cancel()
 
+    async def action_send_button(self) -> None:
+        if self.thread.id in self.running:
+            self.action_cancel()
+        else:
+            await self.submit_text(self.composer.text)
+        self.composer.focus()
+
     # -- shell
 
     @work(thread=True)
@@ -730,21 +1036,175 @@ class Harness(App):
             (f"\n{fence}\n{out}\n{fence}" if out else "")
         self.call_from_thread(self.say, body, "md")
 
+    # -- keys: the habits other agents taught
+
+    def modal(self) -> bool:
+        return len(self.screen_stack) > 1
+
+    def twice(self, key: str, window: float = 0.8) -> bool:
+        """True on the second press of `key` within the window."""
+        now = time.time()
+        if now - self._last.get(key, 0.0) < window:
+            self._last[key] = 0.0
+            return True
+        self._last[key] = now
+        return False
+
+    def action_ctrl_c(self) -> None:
+        if self.modal():
+            self.pop_screen()
+        elif self.composer.selected_text:
+            self.copy_to_clipboard(self.composer.selected_text)
+        elif self.thread.id in self.running:
+            self.action_cancel()
+        elif self.composer.text:
+            self.composer.value = ""
+        elif self.twice("ctrl+c", 2.0):
+            self.exit()
+        else:
+            self.hint("press ctrl+c again to quit")
+
+    def action_ctrl_d(self) -> None:
+        if self.twice("ctrl+d"):
+            self.exit()
+        else:
+            self.hint("press ctrl+d again to quit")
+
+    async def action_escape(self) -> None:
+        if self.modal():
+            return
+        if self.menu_open():
+            self.menu_close()
+        elif self.thread.id in self.running:
+            self.action_cancel()
+        elif self.twice("escape"):
+            if self.composer.text:
+                self.composer.value = ""
+            else:
+                self.action_rewind()
+        else:
+            self.hint("esc again to " + ("clear the draft" if self.composer.text else "rewind"),
+                      0.8)
+
+    def action_cycle_mode(self) -> None:
+        if self.modal():
+            self.screen.focus_previous()
+            return
+        self.action_mode(ag.MODES[(ag.MODES.index(self.thread.mode) + 1) % len(ag.MODES)])
+
+    def action_leader(self) -> None:
+        if self.modal():
+            return
+        if self.composer.has_focus and self.composer.selected_text:
+            self.composer.action_cut()
+            return
+        self.push_screen(Keys("ctrl+x  then", [(name, [(k, w) for k, _, w in rows])
+                                               for name, rows in LEADER], leader=True),
+                         self.leader_key)
+
+    async def leader_key(self, key: str) -> None:
+        if key and key.isdigit() and key != "0":
+            i = int(key) - 1
+            if i < len(self.order):
+                await self.open_thread_id(self.order[i])
+            return
+        action = next((a for _, rows in LEADER for k, a, _ in rows if k == key and a), None)
+        if action:
+            await self.run_action(action)
+
+    def action_shortcuts(self) -> None:
+        if not self.modal():
+            self.push_screen(Keys("Shortcuts", SHORTCUTS + [
+                ("ctrl+x then", [(k, w) for _, rows in LEADER for k, _, w in rows][:8])]))
+
+    def action_scroll_log(self, step: int) -> None:
+        if step < 0:
+            self.log_view.scroll_page_up()
+        else:
+            self.log_view.scroll_page_down()
+
+    def action_redraw(self) -> None:
+        self.refresh(layout=True)
+        self.log_view.scroll_end(animate=False)
+
+    def action_toggle_tools(self) -> None:
+        self.verbose = not self.verbose
+        for group in self.query(Collapsible):
+            group.collapsed = not self.verbose
+        self.hint("tool calls " + ("expanded" if self.verbose else "folded"))
+
+    def action_stash(self) -> None:
+        if self.composer.text:
+            self._stash, self.composer.value = self.composer.text, ""
+            self.hint("draft stashed - ctrl+s brings it back")
+        elif self._stash:
+            self.composer.value, self._stash = self._stash, ""
+
+    def action_search_history(self) -> None:
+        turns = sorted((turn for t in self.store.list(None) + [self.thread] for turn in t.turns),
+                       key=lambda x: -x.started)
+        prompts = list(dict.fromkeys(turn.prompt for turn in turns))
+        if not prompts:
+            self.hint("no earlier prompts yet")
+            return
+        items = [(str(i), " ".join(p.split())[:90]) for i, p in enumerate(prompts)]
+        self.push_screen(Pick("Search earlier prompts", items),
+                         lambda key: key and setattr(self.composer, "value", prompts[int(key)]))
+
+    def action_editor(self) -> None:
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or \
+            ("notepad" if os.name == "nt" else "vi")
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False,
+                                         encoding="utf-8") as handle:
+            handle.write(self.composer.text)
+            path = handle.name
+        try:
+            with self.suspend():
+                subprocess.call(f'{editor} "{path}"', shell=True)
+            self.composer.value = Path(path).read_text("utf-8").rstrip("\n")
+        except SuspendNotSupported:
+            self.notify(f"this terminal can't hand over - edit {path} yourself",
+                        severity="error")
+        except OSError as exc:
+            self.notify(str(exc), severity="error")
+        finally:
+            Path(path).unlink(missing_ok=True)
+        self.composer.focus()
+
+    def action_mention(self) -> None:
+        text = self.composer.text
+        self.composer.value = text + ("" if not text or text.endswith(" ") else " ") + "@"
+        self.composer.focus()
+
+    def action_starter(self, i: int) -> None:
+        self.composer.value = STARTERS[i][1]
+        self.composer.focus()
+
+    def action_sidebar(self) -> None:
+        side = self.query_one("#side")
+        side.display = not side.display
+
     # -- slash commands
 
     async def slash(self, text: str) -> None:
         cmd, _, arg = text[1:].partition(" ")
-        arg = arg.strip()
+        cmd, arg = ALIASES.get(cmd.lower(), cmd.lower()), arg.strip()
         acc = self.accounts
         profile = acc.profiles.get(arg) if acc and arg else None
         simple = {
-            "help": lambda: self.say(HELP, "md"), "new": self.action_new_thread,
-            "redeem": self.action_redeem, "open": self.action_open_agent,
-            "limits": self.action_limits, "usage-limits": self.action_limits,
-            "diff": self.action_cycle_diff, "revert": self.ask_revert,
-            "worktree": self.make_worktree, "push": partial(self.git_job, "push"),
-            "pr": partial(self.git_job, "pr"), "clear": self.clear_session,
-            "pin": self.toggle_pin, "archive": self.archive,
+            "help": self.action_help, "new": self.action_new_thread,
+            "clear": self.action_new_thread, "resume": self.action_resume,
+            "rewind": self.action_rewind, "undo": self.action_undo, "redo": self.action_redo,
+            "compact": self.action_compact, "review": partial(self.send, self.thread, REVIEW),
+            "init": self.action_init, "diff": self.action_cycle_diff,
+            "status": self.action_status, "usage": self.action_limits,
+            "redeem": self.action_redeem, "unbind": partial(self.bind, None),
+            "rules": self.show_rules, "worktree": self.action_worktree,
+            "push": partial(self.git_job, "push"), "pr": partial(self.git_job, "pr"),
+            "export": self.action_export, "copy": self.action_copy_reply,
+            "editor": self.action_editor, "pin": self.action_pin, "archive": self.archive,
+            "open": self.action_open_agent, "exit": self.exit,
+            "plan": partial(self.action_mode, "plan"),
         }
         if cmd in simple:
             result = simple[cmd]()
@@ -755,11 +1215,14 @@ class Harness(App):
         elif cmd == "model":
             self.set_model(arg) if arg else self.action_pick_model()
         elif cmd == "mode":
-            mode = next((m for m in ag.MODES if arg and m.startswith(arg.lower())), None)
+            wanted = {v.lower(): k for k, v in MODE_SHORT.items()}.get(arg.lower(), arg.lower())
+            mode = next((m for m in ag.MODES if arg and m.startswith(wanted)), None)
             if mode:
-                self.set_mode(mode)
+                self.action_mode(mode)
+            elif not arg:
+                self.action_cycle_mode()
             else:
-                self.notify(f"modes: {', '.join(ag.MODES)}", severity="warning")
+                self.notify("modes: ask, edit, full, plan", severity="warning")
         elif cmd == "commit":
             self.git_job("commit", arg or self.thread.title)
         elif cmd == "rename" and arg:
@@ -769,20 +1232,11 @@ class Harness(App):
         elif cmd == "bind" and profile:
             self.bind(profile.id)
         elif cmd == "bind" and not arg and acc:
-            self.push_screen(Pick(f"Run this thread as ({self.agent.name})",
-                                  [(p.id, f"{p.name} · {mask_email(p.email)}")
-                                   for p in acc.profiles.profiles]
-                                  + [("-live-", "the live account (unbind)")]),
-                             lambda choice: choice and self.bind(None if choice == "-live-"
-                                                                 else choice))
-        elif cmd == "unbind":
-            self.bind(None)
+            self.action_pick_account()
         elif cmd == "rule" and arg.lower() == "off":
             self.set_rule(None)
         elif cmd == "rule" and profile:
             self.set_rule(profile)
-        elif cmd == "rules":
-            await self.say(self.rules_table(), "md")
         elif cmd == "switch" and profile:
             self.do_switch(profile)
         elif cmd == "remove" and profile:
@@ -796,7 +1250,12 @@ class Harness(App):
             self.notify(f"/{cmd} needs a name" + (f" - accounts: {names}" if names else ""),
                         severity="warning")
         else:
-            self.notify(f"unknown command /{cmd} - /help lists them", severity="warning")
+            self.notify(f"unknown command /{cmd} - / lists them", severity="warning")
+
+    async def action_help(self) -> None:
+        rows = "\n".join(f"| `/{n}` | {what} |" for n, _, what in SLASH)
+        await self.say("**Commands** - type `/` for the menu, `?` on an empty prompt for keys, "
+                       "`ctrl+x` for the leader.\n\n| command | |\n|---|---|\n" + rows, "md")
 
     # -- which account a thread runs as
 
@@ -816,6 +1275,18 @@ class Harness(App):
                                 if p else f"this thread runs as the live {self.agent.name} "
                                           f"account"))
         self.refresh_side()
+
+    def action_pick_account(self) -> None:
+        acc = self.accounts
+        if acc is None or not acc.profiles.profiles:
+            self.notify(f"no {self.agent.name} accounts held yet - /adopt <name>",
+                        severity="warning")
+            return
+        items = [(p.id, f"{p.name} · {mask_email(p.email)}") for p in acc.profiles.profiles]
+        self.push_screen(Pick(f"Run this thread as ({self.agent.name})",
+                              items + [("-live-", "the live account (unbind)")]),
+                         lambda choice: choice and self.bind(None if choice == "-live-"
+                                                             else choice))
 
     def set_rule(self, profile) -> None:
         a, here = self.agent, self.thread.project
@@ -843,11 +1314,39 @@ class Harness(App):
         return now + f"\n\n**Rules** - first match wins; `{rules_path()}`\n\n" + \
             "\n".join(rows)
 
+    async def show_rules(self) -> None:
+        await self.say(self.rules_table(), "md")
+
+    async def action_status(self) -> None:
+        self.md = self.group = None
+        await self.log_view.mount(*self.overview())
+        await self.say(self.rules_table(), "md")
+
     # -- thread actions
 
     async def action_new_thread(self) -> None:
         await self.show_thread(self.draft())
         self.composer.focus()
+
+    def action_resume(self) -> None:
+        items = [(t.id, f"{glyph(t.agent)[0]} {t.title[:60]} · {age(t.updated)} ago")
+                 for t in self.threads()]
+        if not items:
+            self.hint("no threads in this project yet")
+            return
+        self.push_screen(Pick("Threads", items),
+                         lambda tid: tid and self.run_worker(self.open_thread_id(tid)))
+
+    def action_pick_project(self) -> None:
+        projects = sorted({t.project for t in self.store.list(None)} | {self.project})
+        items = [(p, f"{os.path.basename(p) or p}   {p}") for p in projects]
+
+        async def chosen(path: str) -> None:
+            if path and path != self.project:
+                self.project = path
+                self._stored = self.store.list(self.project)
+                await self.action_new_thread()
+        self.push_screen(Pick("Project", items), chosen)
 
     def set_agent(self, agent_id: str) -> None:
         found = next((a for a in self.agents if agent_id.lower() in (a.id, a.name.lower())), None)
@@ -868,10 +1367,13 @@ class Harness(App):
         self.prefs["agent"] = found.id
         self._save_prefs()
         self.save(t)
+        if not t.turns:
+            self.run_worker(self.show_thread(t))
         self.refresh_side()
 
     def action_pick_agent(self) -> None:
-        items = [(a.id, a.name + ("" if self.installed[a.id] else " · not installed")
+        items = [(a.id, f"{glyph(a.id)[0]} {a.name}"
+                  + ("" if self.installed[a.id] else " · not installed")
                   + ("" if a.chat else " · launch only")) for a in self.agents]
         self.push_screen(Pick("Agent for this thread", items),
                          lambda choice: choice and self.set_agent(choice))
@@ -892,25 +1394,29 @@ class Harness(App):
                               Pick(f"{agent.name} model", items, free_text=True),
                               lambda choice: choice and self.set_model(choice))
 
-    def set_mode(self, mode: str) -> None:
+    def action_mode(self, mode: str) -> None:
         self.thread.mode = mode
         self.prefs["mode"] = mode
         self._save_prefs()
         self.save(self.thread)
-        self.notify(f"{ag.MODE_NAMES[mode]}: {ag.MODE_HELP[mode]}",
-                    severity="warning" if mode == "full" else "information")
+        self.hint(f"{MODE_SHORT[mode]} · {ag.MODE_HELP[mode]}", 3)
         self.refresh_bars()
 
-    def action_cycle_mode(self) -> None:
-        self.set_mode(ag.MODES[(ag.MODES.index(self.thread.mode) + 1) % len(ag.MODES)])
+    async def action_compact(self) -> None:
+        t = self.thread
+        t.session, t.handoff = None, bool(t.turns)
+        self.save(t)
+        await self.say(f"fresh {self.agent.name} session - your next message carries the "
+                       f"conversation so far")
 
-    async def clear_session(self) -> None:
-        self.thread.session = None
-        self.thread.handoff = False
-        self.save(self.thread)
-        await self.say("fresh agent session - the thread history stays here")
+    def action_init(self) -> None:
+        name = MEMORY_FILE.get(self.thread.agent, "AGENTS.md")
+        self.run_worker(self.send(self.thread, (
+            f"Read this codebase and write a concise {name} at the repository root for "
+            f"future coding agents: build, test and lint commands, the architecture, and the "
+            f"conventions to follow. If {name} exists, improve it instead.")))
 
-    def toggle_pin(self) -> None:
+    def action_pin(self) -> None:
         self.thread.pinned = not self.thread.pinned
         self.save(self.thread)
         self.refresh_threads()
@@ -923,7 +1429,25 @@ class Harness(App):
         self.notify(f"archived {self.thread.title}")
         await self.action_new_thread()
 
-    # -- git
+    def action_export(self) -> None:
+        t = self.thread
+        if not t.turns:
+            self.hint("nothing to export yet")
+            return
+        path = ccsm_home() / "exports" / f"{slugify(t.title)[:40] or 'thread'}-{t.id}.md"
+        _write_private(path, f"# {t.title}\n\n" + t.transcript(limit=10 ** 9) + "\n")
+        self.notify(f"saved {path}", timeout=8)
+
+    def action_copy_reply(self) -> None:
+        for turn in reversed(self.thread.turns):
+            reply = "".join(v for k, v in turn.events if k == "text").strip()
+            if reply:
+                self.copy_to_clipboard(reply)
+                self.hint("copied the last reply")
+                return
+        self.hint("no reply to copy yet")
+
+    # -- git: diff, undo, redo, rewind
 
     @work(thread=True, exclusive=True, group="diff")
     def load_diff(self) -> None:
@@ -935,14 +1459,14 @@ class Harness(App):
                 text = gitops.diff(t.cwd, done[-1].before, done[-1].after) if done else ""
                 title = f"turn “{done[-1].prompt[:28]}”" if done else "latest turn"
             else:
-                text, title = gitops.uncommitted(t.cwd), "uncommitted"
+                text, title = gitops.uncommitted(t.cwd), "all changes"
         except gitops.GitError as exc:
             text, title = "", f"no diff - {exc}"
         files, added, removed = gitops.stat(text)
-        head = Text(f"diff · {title}", f"bold {SAND}") + \
-            Text(f"  {files} file{'s' if files != 1 else ''} +{added} −{removed} · ctrl+b next"
-                 if text else
-                 "  nothing changed · ctrl+b next", MUTED)
+        head = Text(title, f"bold {TEXT}") + \
+            (Text(f"  {files} file{'s' if files != 1 else ''} ", MUTED) +
+             Text(f"+{added}", OK) + Text(f" −{removed}", ERR) if text else
+             Text("  nothing changed", MUTED))
         body = Syntax(text, "diff", theme="ansi_dark", background_color="default",
                       word_wrap=False) if text else Text("")
         self.call_from_thread(self._show_diff, head, body, text)
@@ -952,39 +1476,99 @@ class Harness(App):
         self.query_one("#difftitle", Static).update(head)
         self.query_one("#diff", Static).update(body)
 
-    def action_cycle_diff(self) -> None:
-        order = [None, "turn", "uncommitted"]
-        self.diff_scope = order[(order.index(self.diff_scope) + 1) % len(order)]
+    def action_scope(self, scope: str) -> None:
+        self.diff_scope = scope or None
         self.query_one("#diffpane").set_class(self.diff_scope is not None, "open")
         if self.diff_scope:
             self.load_diff()
+        self.refresh_bars()
 
-    def ask_revert(self) -> None:
+    def action_cycle_diff(self) -> None:
+        order = [None, "turn", "uncommitted"]
+        self.action_scope(order[(order.index(self.diff_scope) + 1) % len(order)] or "")
+
+    def restore(self, t, sha: str) -> bool:
+        """Put the files back to `sha`, keeping what is there now for /redo."""
+        try:
+            self.redo_points[t.id] = gitops.checkpoint(t.cwd, f"{t.id}/undo-{int(time.time())}")
+            gitops.restore(t.cwd, sha)
+        except gitops.GitError as exc:
+            self.notify(str(exc), severity="error")
+            return False
+        if self.diff_scope:
+            self.load_diff()
+        return True
+
+    async def action_undo(self) -> None:
         t = self.thread
         turn = next((x for x in reversed(t.turns) if x.before and x.status != "reverted"), None)
         if turn is None or t.id in self.running:
-            self.notify("no finished turn with a checkpoint to revert", severity="warning")
+            self.notify("no finished turn with a checkpoint to undo", severity="warning")
             return
+        if not self.restore(t, turn.before):
+            return
+        turn.status = "reverted"
+        self.save(t)
+        self.composer.value = turn.prompt
+        await self.say(f"files put back to before “{turn.prompt[:60]}” - its prompt is in the "
+                       f"composer to edit and resend · ctrl+x r redoes")
 
-        async def answered(value: str) -> None:
-            if value.lower() != "revert":
-                return
-            try:
-                gitops.restore(t.cwd, turn.before)
-            except gitops.GitError as exc:
-                self.notify(str(exc), severity="error")
-                return
-            turn.status = "reverted"
+    async def action_redo(self) -> None:
+        t = self.thread
+        snap = self.redo_points.pop(t.id, None)
+        if not snap or t.id in self.running:
+            self.notify("nothing to redo", severity="warning")
+            return
+        try:
+            gitops.restore(t.cwd, snap)
+        except gitops.GitError as exc:
+            self.notify(str(exc), severity="error")
+            return
+        turn = next((x for x in reversed(t.turns) if x.status == "reverted"), None)
+        if turn is not None:
+            turn.status = "done"
             self.save(t)
-            self.composer.value = turn.prompt
-            await self.say(f"files put back to before “{turn.prompt[:60]}” - its prompt is "
-                           f"in the composer to edit and resend")
-            if self.diff_scope:
-                self.load_diff()
-        self.push_screen(Ask(f"Revert the files to before “{turn.prompt[:50]}”? Changes "
-                             f"made since are lost. Type revert to confirm."), answered)
+        await self.say("files brought back to how they were before the undo")
 
-    async def make_worktree(self) -> None:
+    def action_rewind(self) -> None:
+        t = self.thread
+        if t.id in self.running or not t.turns:
+            self.hint("nothing to rewind" if not t.turns else "wait for this turn to finish")
+            return
+        items = [(str(i), f"{' '.join(x.prompt.split())[:58]}  · {age(x.started)} ago"
+                  + ("" if x.before else " · no file checkpoint"))
+                 for i, x in reversed(list(enumerate(t.turns)))]
+
+        def how(choice: str) -> None:
+            if not choice:
+                return
+            i = int(choice)
+            turn = t.turns[i]
+            ways = [("both", "Restore code and conversation"),
+                    ("chat", "Restore conversation only"),
+                    ("code", "Restore code only")] if turn.before else \
+                [("chat", "Restore conversation (this turn has no file checkpoint)")]
+            self.push_screen(Pick(f"Rewind to before “{turn.prompt[:40]}”", ways),
+                             lambda way: way and self.run_worker(self.rewind(t, i, way)))
+        self.push_screen(Pick("Rewind to before…", items), how)
+
+    async def rewind(self, t, i: int, way: str) -> None:
+        turn = t.turns[i]
+        if way in ("both", "code") and not self.restore(t, turn.before):
+            return
+        if way in ("both", "chat"):
+            t.turns = t.turns[:i]
+            t.session, t.handoff = None, bool(t.turns)
+            if t.turns:
+                self.save(t)
+            else:
+                self.store.delete(t)
+            await self.show_thread(t)
+        self.composer.value = turn.prompt
+        await self.say("rewound to before “" + turn.prompt[:50] + "”" +
+                       (" - files restored, ctrl+x r brings them back" if way != "chat" else ""))
+
+    async def action_worktree(self) -> None:
         t = self.thread
         if t.turns or t.workspace:
             self.notify("worktrees are for new threads - ctrl+n, then /worktree",
@@ -1111,11 +1695,11 @@ class Harness(App):
                                 f"{clock(w['resets_at']) if w.get('resets_at') else ''} |")
         if len(rows) == 2:
             return "No accounts enrolled yet - `/adopt <name>` keeps the signed-in one."
-        return "**Usage limits** - `ctrl+r` redeems the account with the most left.\n\n" + \
+        return "**Usage limits** - `ctrl+x R` redeems the account with the most left.\n\n" + \
             "\n".join(rows)
 
     def action_limits(self) -> None:
-        self.notify("reading every account's limits…")
+        self.hint("reading every account's limits…")
         self.refresh_limits(then=lambda: self.run_worker(self.say(self.limits_table(), "md")))
 
     # -- handing the terminal over
@@ -1140,7 +1724,14 @@ class Harness(App):
             self.notify(f"{a.name} is not installed" if exe is None else "wait for the reply",
                         severity="warning")
             return
-        self.foreground([exe, *a.resume_args(t.session)], a.env(),
+        acc = self.accounts
+        profile, _ = bound_profile(acc, t, a.id)
+        try:
+            env = acc.use(profile) if profile else None     # the thread's account, there too
+        except (SwitchError, OSError, ValueError) as exc:
+            self.notify(f"can't open as {profile.name}: {exc}", severity="error")
+            return
+        self.foreground([exe, *a.resume_args(t.session)], env or a.env(),
                         f"{a.name} - exit it to come back", cwd=t.cwd)
 
     # -- command palette
@@ -1153,30 +1744,40 @@ class Harness(App):
                 yield SystemCommand(f"Thread: {other.title}",
                                     f"{self.agent_of(other).name} · {age(other.updated)} ago",
                                     partial(self.open_thread_id, other.id))
-        yield SystemCommand("New thread", "start a new conversation", self.action_new_thread)
+        yield SystemCommand("New thread", "ctrl+n", self.action_new_thread)
         yield SystemCommand("New thread in a worktree", "its own branch and folder",
                             self.new_worktree_thread)
+        yield SystemCommand("Rewind", "esc esc - back to before an earlier message",
+                            self.action_rewind)
+        yield SystemCommand("Search earlier prompts", "ctrl+r", self.action_search_history)
+        yield SystemCommand("Switch project", "threads of another folder",
+                            self.action_pick_project)
         for other in self.agents:
             if other.id != a.id and self.installed[other.id]:
                 yield SystemCommand(f"Agent: {other.name}", "use this agent in this thread",
                                     partial(self.set_agent, other.id))
-        yield SystemCommand("Model…", "pick this thread's model", self.action_pick_model)
+        yield SystemCommand("Model…", "alt+p", self.action_pick_model)
         for m in ag.MODES:
-            yield SystemCommand(f"Permissions: {ag.MODE_NAMES[m]}", ag.MODE_HELP[m],
-                                partial(self.set_mode, m))
-        yield SystemCommand("Diff: show / cycle", "latest turn, then uncommitted",
-                            self.action_cycle_diff)
-        yield SystemCommand("Revert the last turn's files", "back to its checkpoint",
-                            self.ask_revert)
+            yield SystemCommand(f"Permissions: {MODE_SHORT[m]}", ag.MODE_HELP[m],
+                                partial(self.action_mode, m))
+        yield SystemCommand("Diff: show / cycle", "ctrl+x d", self.action_cycle_diff)
+        yield SystemCommand("Undo the last turn's files", "ctrl+x u", self.action_undo)
+        yield SystemCommand("Redo", "ctrl+x r", self.action_redo)
+        yield SystemCommand("Compact", "fresh agent session carrying the conversation",
+                            self.action_compact)
         yield SystemCommand("Commit", "git add -A and commit, titled after the thread",
                             partial(self.git_job, "commit", t.title))
         yield SystemCommand("Push", "git push -u origin HEAD", partial(self.git_job, "push"))
         yield SystemCommand("Create pull request", "gh pr create --fill",
                             partial(self.git_job, "pr"))
-        yield SystemCommand("Pin / unpin thread", "keep it at the top", self.toggle_pin)
+        yield SystemCommand("Export thread", "markdown file", self.action_export)
+        yield SystemCommand("Copy last reply", "ctrl+x y", self.action_copy_reply)
+        yield SystemCommand("Pin / unpin thread", "keep it at the top", self.action_pin)
         yield SystemCommand("Archive thread", "hide it from the list", self.archive)
+        yield SystemCommand("Toggle sidebar", "ctrl+x b", self.action_sidebar)
+        yield SystemCommand("Status", "usage chart, room left, rules", self.action_status)
         yield SystemCommand("Usage limits", "every account's windows", self.action_limits)
-        yield SystemCommand("Redeem reset", "switch to the account with the most usage left",
+        yield SystemCommand("Redeem reset", "move to the account with the most usage left",
                             self.action_redeem)
         if acc is not None:
             for p in acc.profiles.profiles:
@@ -1201,13 +1802,12 @@ class Harness(App):
                 yield SystemCommand(f"{a.name}: {verb} account", f"{a.bin} auth {verb}",
                                     partial(self.foreground, [a.exe(), *a.accounts_cmd, verb],
                                             None, f"{a.name} auth {verb}"))
-        yield SystemCommand(f"Open in {a.name}'s own UI", "continue this session there",
-                            self.action_open_agent)
-        yield SystemCommand("Help", "keys and slash commands", partial(self.say, HELP, "md"))
+        yield SystemCommand(f"Open in {a.name}'s own UI", "ctrl+x o", self.action_open_agent)
+        yield SystemCommand("Shortcuts", "?", self.action_shortcuts)
 
     async def new_worktree_thread(self) -> None:
         await self.action_new_thread()
-        await self.make_worktree()
+        await self.action_worktree()
 
     def ask_name(self, question: str, then) -> None:
         self.push_screen(Ask(question), lambda name: name and then(name))

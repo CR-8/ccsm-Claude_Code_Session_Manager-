@@ -37,7 +37,7 @@ per agent, see how much of each usage window is left, and redeem a reset with on
     week ▰▱▱▱▱▱▱▱  18% left ↻ Sat 07:30  ┌──────────────────────────────────────────────────┐
     bapu         b•••••l@gmail.com       │ message the agent · /help · ctrl+p for everything│
                                          └──────────────────────────────────────────────────┘
- ^r redeem  ^n new  ^t mode  ^o open full  ^l limits                              ^p palette
+ enter send  shift+enter new line  shift+tab mode  esc esc rewind  ctrl+x leader  ctrl+p
 ```
 
 ## The harness
@@ -97,14 +97,38 @@ and every agent you have installed behind it.
 | Grok | `grok -p` streaming-json | adopt · add · switch · remove | - |
 | Freebuff | launch only (no headless mode) | adopt · add · switch · remove | - |
 
-**Keys:** `ctrl+n` new thread · `ctrl+g` agent · `ctrl+f` model · `ctrl+t` permissions ·
-`ctrl+b` diff · `ctrl+r` redeem · `ctrl+l` limits · `ctrl+o` continue in the agent's own UI ·
-`esc` stop · `ctrl+p` every command, including jumping to any thread.
+**Keys** are the ones the agents already taught you: Claude Code's for composing and
+running, opencode's `ctrl+p` palette and `ctrl+x` leader. `?` on an empty prompt shows them.
 
-**Slash commands:** `/agent` `/model` `/mode` · `/diff` `/revert` · `/commit` `/push` `/pr` ·
-`/worktree` · `/clear` (fresh agent session, same thread) · `/limits` `/redeem` ·
-`/switch` `/adopt` `/add` `/remove <name>` · `/bind <name>` `/unbind` · `/rule <name>`
-`/rule off` `/rules` · `/rename` `/pin` `/archive` · `/help`.
+| key | does | from |
+|---|---|---|
+| `enter` · `shift+enter` `ctrl+j` `alt+enter` `\`+`enter` | send (queues while busy) · new line | Claude Code, opencode |
+| `esc` · `esc esc` | stop the reply · rewind to before an earlier message (clears a draft) | Claude Code, Codex |
+| `shift+tab` (`alt+m`) | permission mode: Ask → Edit → Full → Plan | Claude Code, opencode |
+| `↑` `↓` · `ctrl+r` | earlier prompts · search them | Claude Code |
+| `ctrl+g` · `ctrl+s` | write the prompt in `$EDITOR` · stash the draft | Claude Code |
+| `ctrl+o` | expand every tool call | Claude Code |
+| `alt+p` | model | Claude Code |
+| `ctrl+c` · `ctrl+d` ×2 | stop, then clear, then press again to quit · quit | Claude Code |
+| `ctrl+p` · `ctrl+n` · `pgup` `pgdn` | command palette · new thread · scroll | opencode |
+| `/` `@` `!` | command menu · file mention (tab completes) · shell | all of them |
+
+`ctrl+x`, then: `n` new · `l` threads · `g` rewind · `1`-`9` jump to a thread · `p` pin ·
+`x` export · `b` sidebar · `a` agent · `m` model · `c` compact · `e` editor · `o` open in the
+agent's own UI · `y` copy reply · `u` undo turn · `r` redo · `d` diff · `w` worktree ·
+`s` status · `R` redeem · `h` help · `q` quit.
+
+**Slash commands** (type `/` for the menu): `/new` `/clear` `/resume` `/rewind` `/undo`
+`/redo` `/compact` · `/model` `/agent` `/mode` `/plan` · `/review` `/init` · `/diff` ·
+`/status` `/usage` `/redeem` · `/bind` `/unbind` `/rule` `/rules` · `/switch` `/adopt` `/add`
+`/remove` · `/worktree` `/commit` `/push` `/pr` · `/export` `/copy` `/editor` · `/rename`
+`/pin` `/archive` · `/open` · `/help` `/exit`. `/clear` starts a new thread, as in Claude
+Code; `/compact` keeps the thread and starts a fresh agent session that carries the
+conversation. Undo and rewind keep what they replaced, so `/redo` brings it back.
+
+**Look.** A new thread opens on an overview: tokens per hour for the last day, stacked by
+agent, and the room left on each agent's account. Accounts in the sidebar show segmented
+meters per usage window.
 
 **What a headless agent can't do:** ask you to approve a single action mid-turn. Pick the
 permission mode up front instead; in Supervised, anything needing approval is refused and
@@ -346,7 +370,7 @@ CredentialStore
 
 ```bash
 python tests/test_ccsm.py      # 32 tests · no network · no accounts · no Claude Code
-python tests/test_harness.py   # 17 tests · fake agents and temp git repos · needs textual
+python tests/test_harness.py   # 19 tests · fake agents and temp git repos · needs textual
 python -m pyflakes ccsm tests
 ```
 
@@ -369,7 +393,8 @@ two real subscription accounts.
 | `accounts.py` | adopt / add / switch / remove / redeem for every agent; per-thread account homes and rules |
 | `threads.py` | Persistent threads and turns, per project |
 | `gitops.py` | Hidden per-turn checkpoints, diff, revert, worktrees, commit / push / PR |
-| `app.py` | The harness UI (Textual) |
+| `app.py` | The harness UI (Textual): layout, keys, threads, accounts |
+| `ui.py` | Its look: palette, meters, the usage chart, the composer and overlays |
 
 Textual is the one runtime dependency, for the harness. The classic manager and every
 subcommand are standard library only, and `ccsm` falls back to the classic manager if

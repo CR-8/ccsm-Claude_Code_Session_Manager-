@@ -119,6 +119,20 @@ def restore(cwd, sha: str) -> None:
     _with_index(cwd, put_back)
 
 
+def files(cwd, limit: int = 20000) -> list[str]:
+    """Paths an @ mention can name: tracked and untracked, ignored ones left out."""
+    if is_repo(cwd):
+        return _git(cwd, "ls-files", "--cached", "--others", "--exclude-standard"
+                    ).splitlines()[:limit]
+    out = []
+    for root, dirs, names in os.walk(cwd):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
+        out += [os.path.relpath(os.path.join(root, n), cwd).replace(os.sep, "/") for n in names]
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
 def add_worktree(project, name: str, home) -> tuple[str, str]:
     """A new worktree on a new branch, for one thread. Returns (path, branch)."""
     slug = re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")[:40] or "thread"
