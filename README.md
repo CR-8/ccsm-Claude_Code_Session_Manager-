@@ -7,12 +7,12 @@
 Chat with Claude Code, Codex, opencode, Gemini CLI or Grok from one UI. Keep several accounts
 per agent, see how much of each usage window is left, and redeem a reset with one key.
 
-[![tests](https://github.com/REPLACE-ME/ccsm/actions/workflows/tests.yml/badge.svg)](https://github.com/REPLACE-ME/ccsm/actions/workflows/tests.yml)
+[![tests](https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/actions/workflows/tests.yml/badge.svg)](https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/actions/workflows/tests.yml)
 [![license](https://img.shields.io/badge/license-MIT-0B6E5F)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.9%2B-0B6E5F)](pyproject.toml)
 [![dependencies](https://img.shields.io/badge/dependencies-textual-0B6E5F)](pyproject.toml)
 
-[Documentation](https://REPLACE-ME.github.io/ccsm/) ·
+[Documentation](https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/) ·
 [The harness](#the-harness) ·
 [Install](#installation) ·
 [Commands](#command-reference) ·
@@ -20,25 +20,22 @@ per agent, see how much of each usage window is left, and redeem a reset with on
 
 </div>
 
-```
- ccsm  harness v0.2.0                     Claude Code · vrps · mode default · session d2e16e65
-                                          › Reply with exactly the word: pong
- AGENTS
-  Claude Code   vrps                      Claude Code
-  Codex         work                        pong                                         3.6s
-  opencode      own accounts
-  Gemini CLI    signed out                › What single word did you just reply with?
-  Grok          personal
-  Freebuff      unenrolled  launch only   Codex
-                                            ⚙ $ git status
- ACCOUNTS · Claude Code                     ping
-  ● vrps         v•••••t@gmail.com
-    5h   ▰▰▰▰▰▱▱▱  66% left ↻ 00:00
-    week ▰▱▱▱▱▱▱▱  18% left ↻ Sat 07:30  ┌──────────────────────────────────────────────────┐
-    bapu         b•••••l@gmail.com       │ message the agent · /help · ctrl+p for everything│
-                                         └──────────────────────────────────────────────────┘
- enter send  shift+enter new line  shift+tab mode  esc esc rewind  ctrl+x leader  ctrl+p
-```
+<p align="center"><img src="docs/harness.png" alt="ccsm: threads, agents and accounts on the left; a new thread's overview with a 24-hour usage chart on the right" width="900"></p>
+<p align="center"><img src="docs/harness-thread.png" alt="A thread: the prompt, Claude Code's reply, folded tool calls, the turn's diff stat, and the @ file menu open in the composer" width="900"></p>
+
+## What's in 1.0
+
+- **One harness for every agent.** Claude Code, Codex, opencode, Gemini CLI and Grok run
+  headless from one UI; Freebuff opens in its own. Threads persist, several run at once, and
+  a thread can hand its conversation to another agent mid-way.
+- **Every turn is undoable.** Hidden git checkpoints before and after each turn give a
+  diff, undo / redo, and rewind to before any message (code, conversation or both).
+- **Several accounts per agent.** Adopt, add, switch, remove; usage windows per account;
+  redeem a reset by moving to the account with the most left.
+- **An account per thread.** `/bind` runs a thread as one account while the live one stays;
+  `/rule` sets a default per project and agent.
+- **The keys you already know**, from Claude Code and opencode, and a new look: segmented
+  meters, a stacked usage chart, a composer with an Ask / Edit / Full / Plan toggle.
 
 ## The harness
 
@@ -216,8 +213,8 @@ Full threat model: **[SECURITY.md](SECURITY.md)**.
 Requires **Python 3.9+** and the **Claude Code CLI** on your `PATH`.
 
 ```bash
-git clone https://github.com/REPLACE-ME/ccsm
-cd ccsm
+git clone https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-
+cd ccsm-Claude_Code_Session_Manager-
 
 ./install.sh          # Linux / WSL
 .\install.ps1         # Windows PowerShell
@@ -305,7 +302,7 @@ ccsm shows limits and nothing more. It never switches for you when an account ru
 `CCSM_CLAUDE_BIN` (Claude Code executable) · `NO_COLOR`
 
 Full reference, including where every file lives:
-**[the docs site](https://REPLACE-ME.github.io/ccsm/)**.
+**[the docs site](https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/)**.
 
 ## How it works
 
