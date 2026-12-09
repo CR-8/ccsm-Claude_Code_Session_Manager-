@@ -38,6 +38,8 @@ class Turn:
     model: str | None = None
     mode: str = "supervised"
     events: list = field(default_factory=list)     # [kind, value] in arrival order
+    effort: str | None = None
+    auto: bool = False                              # model or effort chosen by the decider
     before: str | None = None                       # git checkpoint taken before the turn
     after: str | None = None                        # ... and after it
     started: float = field(default_factory=time.time)
@@ -67,6 +69,7 @@ class Thread:
     archived: bool = False
     handoff: bool = False            # the next message carries the transcript to a new agent
     accounts: dict = field(default_factory=dict)   # agent id -> account it is bound to
+    effort: str | None = None        # a level, "auto", or None for the agent's default
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
     turns: list = field(default_factory=list)

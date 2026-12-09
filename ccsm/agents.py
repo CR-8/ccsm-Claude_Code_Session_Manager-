@@ -42,6 +42,7 @@ PLAN_PREFIX = ("Plan only: inspect what you need, then propose a step-by-step pl
                "Do not modify any files or run anything that changes state.\n\n")
 SESSION_RE = re.compile(r"^[\w.:-]{1,128}$")
 MODEL_RE = re.compile(r"^[\w./:@#-]{1,100}$")
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 
 
 @dataclass
@@ -62,6 +63,8 @@ class Agent:
     home_env: str | None = None     # env var that relocates auth_files, for a scratch sign-in
     accounts_cmd: list | None = None  # the agent manages several accounts itself
     limits: str | None = None       # where its usage windows are recorded
+    effort_args: list = field(default_factory=list)   # argv for one effort level, {effort}
+    tier_models: dict = field(default_factory=dict)   # decision model tier -> model id
 
     def exe(self) -> str | None:
         if self.id == "claude" and self.bin == "claude":
@@ -83,6 +86,11 @@ class Agent:
             return []
         return [a.replace("{model}", model) for a in self.model_args]
 
+    def effort_argv(self, effort: str | None) -> list[str]:
+        if not effort or effort not in EFFORT_LEVELS or not self.effort_args:
+            return []
+        return [a.replace("{effort}", effort) for a in self.effort_args]
+
     def resume_args(self, session: str | None) -> list[str]:
         if not session or not SESSION_RE.match(session):
             return []
@@ -97,7 +105,10 @@ BUILTIN = [
                  "full": ["--dangerously-skip-permissions"],
                  "plan": ["--permission-mode", "plan"]},
           models=["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5",
-                  "claude-haiku-5-5"], limits="claude"),
+                  "claude-haiku-5-5"], limits="claude",
+          effort_args=["--effort", "{effort}"],
+          tier_models={"fast": "claude-haiku-5-5", "balanced": "claude-sonnet-5-5",
+                       "strong": "claude-opus-5-5", "frontier": "claude-fable-5-2"}),
     Agent("codex", "Codex", "codex", fmt="codex",
           chat=["exec", "--json", "--skip-git-repo-check"],
           resume=["resume", "{session}"],
@@ -105,7 +116,8 @@ BUILTIN = [
                  "auto-edit": ["--sandbox", "workspace-write"],
                  "full": ["--dangerously-bypass-approvals-and-sandbox"]},
           auth_files=["~/.codex/auth.json"], ident="codex",
-          login=["login"], home_env="CODEX_HOME", limits="codex"),
+          login=["login"], home_env="CODEX_HOME", limits="codex",
+          effort_args=["-c", "model_reasoning_effort={effort}"]),
     Agent("opencode", "opencode", "opencode", fmt="opencode",
           chat=["run", "--format", "json"],
           resume=["--session", "{session}"],
@@ -376,7 +388,7 @@ class Turn:
 
     def __init__(self, agent: Agent, prompt: str, session: str | None = None,
                  mode: str = "supervised", cwd=None, model: str | None = None,
-                 env: dict | None = None) -> None:
+                 env: dict | None = None, effort: str | None = None) -> None:
         exe = agent.exe()
         if not exe:
             raise FileNotFoundError(f"{agent.name} is not installed (looked for `{agent.bin}`)")
@@ -386,7 +398,7 @@ class Turn:
         if mode == "plan" and "plan" not in agent.modes:
             prompt = PLAN_PREFIX + prompt      # no native plan mode: ask for one
         argv = [exe, *agent.chat, *agent.modes.get(mode, []), *agent.model_argv(model),
-                *agent.resume_args(session)]
+                *agent.effort_argv(effort), *agent.resume_args(session)]
         stdin_text = prompt
         if any("{prompt}" in a for a in argv):
             if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
