@@ -795,51 +795,73 @@ def _history_threads(tag: str, agent: str, prompts: list, status: str = "done",
     return [t]
 
 
-def test_pets_hatch_from_history_the_same_way_every_time():
-    from ccsm import pet as pets
-    day = _history_threads("pet-day", "codex", ["fix the parser bug"] * 6)
-    h = pets.history(day)
-    assert h["turns"] == 6 and h["words"][0] == "parser" and h["shipped"] == 6, h
-    one, two = pets.hatch(h, now=1000.0), pets.hatch(h, now=1000.0)
-    assert one == two, "the same history hatches the same pet"
-    assert one["species"] == "bot" and "shipper" in one["traits"] and one["hat"] == "crown"
-    assert one["name"].lower().startswith("pars"), one["name"]
-    night = pets.history(_history_threads("pet-night", "claude", ["tune the cache"] * 5,
-                                          hour=2))
-    owl = pets.hatch(night)
-    assert "night owl" in owl["traits"] and owl["species"] == "ghost", owl
-    assert pets.hatch(pets.history([]))["traits"] == ["curious"]
+def _claude_logs(tag: str, replies: int, model: str = "claude-opus-5-5", tool: str = "Bash",
+                 hour: int = 14, projects: int = 2) -> Path:
+    """A fake ~/.claude with session logs, so tests never read the real one."""
+    home = Path(_TMP) / tag / "claude"
+    for p in range(projects):
+        folder = home / "projects" / f"p{p}"
+        folder.mkdir(parents=True)
+        lines = [json.dumps({"type": "assistant", "timestamp": f"2026-12-01T{hour:02d}:00:00Z",
+                             "message": {"model": model, "content": [
+                                 {"type": "tool_use", "name": tool, "input": {}}]}})
+                 for _ in range(replies // projects)]
+        (folder / "s.jsonl").write_text("\n".join(lines), encoding="utf-8")
+    return home
 
-    grid = pets._grid(pets.SPECIES[one["species"]], one["seed"])
-    assert all(row == row[::-1] for row in grid), "the body is mirror-symmetric"
+
+def test_pets_are_open_source_sprites_drawn_from_claude_code_use():
+    from ccsm import pet as pets
+    assert len(pets.SPRITES) == 25 and set(pets.TIER_OF) == set(pets.SPRITES)
+    sheet = json.loads((Path(pets.__file__).with_name("sprites.json")).read_text("utf-8"))
+    assert sheet["license"] == "CC0-1.0" and "0x72" in sheet["source"]
+
+    usage = pets.claude_usage(_claude_logs("pet-use", 120, tool="Bash", hour=2, projects=9))
+    assert usage["replies"] == 117, usage                  # 120 split over 9 projects
+    assert usage["models"] == {"opus": usage["replies"]} and usage["projects"] == 9
+    h = pets.history(_history_threads("pet-day", "codex", ["fix the parser bug"] * 6))
+    assert h["turns"] == 6 and h["words"][0] == "parser" and h["shipped"] == 6, h
+    tr = pets.traits(h, usage)
+    assert {"night owl", "terminal", "big models", "explorer", "shipper"} <= set(tr), tr
+    one, two = pets.hatch(h, usage, now=1000.0), pets.hatch(h, usage, now=1000.0)
+    assert one == two, "the same use always draws the same pet"
+    assert one["species"] in pets.SPRITES and one["tier"] == pets.TIER_OF[one["species"]]
+    assert one["name"].lower().startswith("pars"), one["name"]
+
+    # more use, better odds; habits tilt the draw toward the creatures that suit them
+    assert pets.tier_odds(10)["legendary"] == 0 and pets.tier_odds(10 ** 6)["legendary"] > 0
+    drawn = [pets.hatch(dict(h, words=[f"w{i}"]), usage) for i in range(300)]
+    common = [p["species"] for p in drawn if p["tier"] == "common"]
+    undead = sum(s in pets.AFFINITY["night owl"] for s in common) / max(1, len(common))
+    assert undead > 0.5, f"a night owl draws mostly undead commons, got {undead:.0%}"
+    assert 0 < sum(p["shiny"] for p in drawn) < 60, "shinies are rare but real"
+
     rows = pets.pixels(one)
-    assert len(rows[0]) == 32 and len(rows) == 32, "square, 32 x 32 as text"
-    crown = pets.HAT_COLOURS["y"]
-    assert sum(row.count(crown) for row in rows[:2 * pets.PAD + 2]) >= 6, "it wears its crown"
-    art = pets.render(rows).plain.splitlines()
-    assert len(art) == (len(rows) + 1) // 2 and len(art[0]) == 32
-    up = pets.pixels(one, lift=2)
+    assert len(rows) == 32 and all(len(r) == 32 for r in rows)
     shade = pets._mix(pets.C.bg, pets.C.text, 0.16)
-    ground = [y for y, row in enumerate(rows) if shade in row]
-    assert ground and ground == [y for y, row in enumerate(up) if shade in row], ground
-    assert up[ground[0]].count(shade) < rows[ground[0]].count(shade), "smaller in the air"
-    assert up != rows, "a hop moves it"
-    assert pets.pixels(one, blink=True) != rows, "a blink closes its eyes"
+    assert any(shade in r for r in rows[-3:]), "it stands on its shadow"
+    frames = {tuple(map(tuple, pets.pixels(one, frame=f))) for f in range(4)}
+    assert len(frames) > 1, "the idle animation moves"
+    shiny = pets.pixels(dict(one, shiny=True))
+    assert shiny != rows and [c is None for r in shiny for c in r] == \
+        [c is None for r in rows for c in r], "shiny: same shape, other colours"
     hi = pets.pixels(one, size=128)
-    assert len(hi) == 128 and all(len(r) == 128 for r in hi), "128 x 128 for real pixels"
-    assert sum(c is not None for r in hi for c in r) > 8 * sum(c is not None for r in rows for c in r), \
-        "the big sprite is the same pet at 4x"
-    img = pets.image(hi)
-    assert img.size == (128, 128) and img.getpixel((0, 0))[3] == 0, "see-through corners"
+    assert len(hi) == 128 and pets.image(hi).size == (128, 128)
+    art = pets.render(rows).plain.splitlines()
+    assert len(art) == 16 and len(art[0]) == 32
     assert len(pets.egg(one, crack=True, size=128)) == 128
-    assert pets.scale2x([[1, 0], [0, 0]]) == [[1, 1, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0],
-                                              [0, 0, 0, 0]], pets.scale2x([[1, 0], [0, 0]])
+
+    old = dict(one, species="cat", hat="crown")          # a pet from before the sprites
+    pets.save(old)
+    back = pets.load()
+    assert back["species"] in pets.SPRITES and back["name"] == one["name"] and "hat" not in back
 
 
 def test_a_pet_gets_hungry_grows_and_answers():
     from ccsm import pet as pets
     p = pets.hatch(pets.history(_history_threads("pet-life", "claude", ["refactor"] * 3)),
                    now=0.0)
+    assert pets.sound(p["species"])
     pets.tick(p, now=10 * 3600)
     assert p["hunger"] == 60.0 and p["energy"] == 100.0 and p["happiness"] == 55.0, p
     before = p["hunger"]
@@ -864,11 +886,12 @@ def test_harness_hatches_and_plays_with_the_pet():
     os.environ["CCSM_HOME"] = str(Path(_TMP) / "uipet" / "home")
     repo = Path(_TMP) / "uipet" / "repo"
     repo.mkdir(parents=True)
+    os.environ["CLAUDE_CONFIG_DIR"] = str(_claude_logs("uipet-logs", 40))
 
     async def scenario(h, pilot):
         seen = {"before": h.pet}
         await pilot.press("ctrl+x", "z")                        # leader, then z: the pet
-        await pilot.pause(0.5)
+        await pilot.pause(1.0)
         seen["screen"] = isinstance(h.screen, pets.PetScreen)
         hunger = h.pet["hunger"]
         await pilot.press("f")
@@ -879,8 +902,12 @@ def test_harness_hatches_and_plays_with_the_pet():
         seen["line"] = str(h.query_one("#petline").render())
         return seen
 
-    h, seen = drive(lambda: app.Harness(cwd=repo), scenario)
+    try:
+        h, seen = drive(lambda: app.Harness(cwd=repo), scenario)
+    finally:
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
     assert seen["before"] is None and seen["screen"], seen
+    assert h.pet["from"]["claude replies"] == 40, h.pet["from"]
     assert seen["fed"][1] == max(0.0, seen["fed"][0] - 35), seen["fed"]
     assert h.pet["name"] in seen["line"] and "lv 1" in seen["line"], seen["line"]
     assert abs(pets.load()["hunger"] - h.pet["hunger"]) < 0.01, "the pet is saved"
@@ -930,6 +957,263 @@ def test_models_are_real_ids_and_default_is_what_the_agent_reports():
         ag.BUILTIN = saved_builtin
     assert "claude-sonnet-5-5 · default" in label, label
     assert ["model", "claude-sonnet-5-5"] in events
+
+
+def test_ruledrop_installs_skills_and_sets_into_every_agent_without_the_network():
+    import ruledrop as rd
+    root = Path(_TMP) / "ruledrop"
+    root.mkdir()
+    (root / "CLAUDE.md").write_text("# mine\n", encoding="utf-8")
+    (root / ".cursor").mkdir()
+    market = {"code-review": "# Code review\nbe kind", "git-workflow": "# Git\nsmall commits"}
+    sets = {"backend": {"name": "backend", "description": "d", "skills": list(market)}}
+    saved = rd.fetch_skill, rd.fetch_set
+    rd.fetch_skill = lambda n: ({"name": n, "description": "", "tags": [],
+                                 "compatibleIDEs": []}, market[n]) if n in market else \
+        (_ for _ in ()).throw(rd.RuledropError(f"HTTP 404 for {n}"))
+    rd.fetch_set = lambda n: sets[n]
+    try:
+        try:
+            rd.install("code-review", root)
+            raise AssertionError("install needs skills.json first")
+        except rd.RuledropError as exc:
+            assert "init" in str(exc)
+        assert rd.init(root)["detectedIDEs"] == ["cursor", "claudeCode"]
+        rd.install("code-review", root)
+        rd.install("code-review", root, force=True)            # replaces, never duplicates
+        claude = (root / "CLAUDE.md").read_text("utf-8")
+        assert claude.startswith("# mine") and claude.count("ruledrop:code-review:start") == 1
+        assert (root / ".cursor/rules/code-review.mdc").read_text("utf-8") == market["code-review"]
+        try:
+            rd.install("code-review", root)
+            raise AssertionError("a second install without force must be refused")
+        except rd.RuledropError:
+            pass
+
+        # your own skill, and your own set mixing it with a community one
+        assert rd.save_local_skill(root, "House Style!", "# house") == "house-style"
+        rd.create_set(root, "mine", ["house-style", "git-workflow"])
+        result = rd.install_set("mine", root)
+        assert result == {"installed": ["house-style", "git-workflow"], "present": [],
+                          "failed": {}}, result
+        entry = next(s for s in rd.installed(root) if s["name"] == "house-style")
+        assert entry["sourceUrl"] == "local"
+        rd.install("house-style", root, force=True)            # from the store, not the web
+        assert rd.install_set("backend", root)["present"] == ["code-review", "git-workflow"]
+        bad = rd.install_set("mine", root, force=True)
+        assert not bad["failed"], bad
+
+        rd.remove("code-review", root)
+        assert "code-review" not in (root / "CLAUDE.md").read_text("utf-8")
+        assert not (root / ".cursor/rules/code-review.mdc").exists()
+        assert not (root / ".ruledrop/skills/code-review.md").exists()
+        assert sorted(s["name"] for s in rd.installed(root)) == ["git-workflow", "house-style"]
+        rd.delete_set(root, "mine")
+        assert rd.custom_sets(root) == {}
+        for evil in ("../../etc/passwd", "a/b", "", "UPPER"):
+            try:
+                rd.install(evil, root)
+                raise AssertionError(f"{evil!r} must be refused")
+            except rd.RuledropError:
+                pass
+        reg = json.loads((root / "skills.json").read_text("utf-8"))
+        assert set(reg) >= {"detectedIDEs", "installedSkills", "sets"}
+        assert set(rd.ADAPTERS) == {"cursor", "kiro", "vscode", "zed", "trae", "void",
+                                    "antigravity", "windsurf", "claudeCode", "githubCopilot",
+                                    "cline", "geminiCli", "codex", "warp", "continue", "aider",
+                                    "opencode"}
+    finally:
+        rd.fetch_skill, rd.fetch_set = saved
+
+
+def test_browser_reads_pages_and_searches_as_markdown():
+    from ccsm import browser as b
+    assert b.resolve("example.com/x") == "https://example.com/x"
+    assert b.resolve("http://a.b") == "http://a.b"
+    assert b.resolve("how do closures work").startswith(b.SEARCH)
+    page = """<html><head><title>T</title><style>.x{}</style></head><body>
+      <nav><a href="/home">Home</a></nav>
+      <main><h1>Hello</h1><p>Some <b>bold</b> text and a <a href="/docs?a=1">doc link</a>.</p>
+      <ul><li>one</li><li>two</li></ul><pre>x = 1\ny = 2</pre>
+      <script>alert(1)</script></main></body></html>"""
+    title, md, links = b.to_markdown(page, "https://site.test/page")
+    assert title == "T"
+    assert "# Hello" in md and "**bold**" in md and "- one" in md and "x = 1\ny = 2" in md
+    assert "alert" not in md and "Home" not in md, "main content only, no scripts"
+    assert links == [("doc link", "https://site.test/docs?a=1")]
+    lite = ("<a rel='nofollow' href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Ftextual.textualize"
+            ".io%2F&amp;rut=1\" class='result-link'>Textual</a></td><td class='result-snippet'>"
+            "A <b>TUI</b> framework</td>")
+    md, links = b.search_results(lite)
+    assert links == [("Textual", "https://textual.textualize.io/")], links
+    assert "A TUI framework" in md
+    try:
+        b.fetch("file:///etc/passwd")
+        raise AssertionError("only http(s)")
+    except b.BrowserError:
+        pass
+
+    # site chrome goes, nested containers and all; the article stays
+    chrome = ("<html class='vector-toc-available'><body><div class='vector-menu'><div>menu "
+              "item</div><div>more menu</div></div><div class='mw-body'><h1>Title</h1><p>"
+              + "Body text. " * 40 + "</p></div></body></html>")
+    _, md, _ = b.to_markdown(chrome, "https://w.test/")
+    assert md.startswith("# Title") and "menu" not in md, md[:80]
+
+    # a page that repeats a link must not break the link list
+    from textual.app import App
+
+    class Host(App):
+        def on_mount(self):
+            self.push_screen(b.BrowserScreen())
+
+    async def run():
+        host = Host()
+        async with host.run_test(size=(120, 30)) as pilot:
+            await pilot.pause(0.2)
+            screen = host.screen
+            screen.go = lambda url, record=True: setattr(screen, "went", url)
+            screen.show({"url": "https://w.test/", "title": "T", "markdown": "x",
+                         "links": [("Edit", "https://w.test/e"), ("Edit", "https://w.test/e"),
+                                   ("Talk", "https://w.test/t")]}, True)
+            await pilot.pause(0.1)
+            box = screen.query_one("#b-links")
+            box.focus()
+            box.highlighted = 2
+            await pilot.press("enter")
+            await pilot.pause(0.1)
+            return box.option_count, getattr(screen, "went", None)
+
+    count, went = asyncio.run(run())
+    assert count == 3 and went == "https://w.test/t", (count, went)
+
+
+def test_decision_model_picks_effort_and_model_and_learns_from_you():
+    from ccsm import decide
+    personal = Path(_TMP) / "decide" / "personal.json"
+    m = decide.Model(decide.WEIGHTS, personal)
+    assert m.meta["trained_on"] > 1000 and decide.WEIGHTS.stat().st_size < 5_000_000
+    easy = m.predict("fix the typo in the README", 0, "claude")
+    hard = m.predict("prove that our lock free queue never loses an update", 0, "claude")
+    assert decide.EFFORTS.index(easy.effort) <= 1 and easy.tier in ("fast", "balanced"), easy
+    assert decide.EFFORTS.index(hard.effort) >= 3 and hard.tier in ("strong", "frontier"), hard
+    assert "typo" in " ".join(easy.why)
+    assert abs(sum(easy.effort_p) - 1) < 1e-6 and abs(sum(easy.tier_p) - 1) < 1e-6
+    prompt = "tidy up the changelog"
+    before = m.predict(prompt, 0, "claude")
+    for _ in range(8):
+        m.learn(prompt, 0, "claude", effort="max", tier="frontier")
+    after = m.predict(prompt, 0, "claude")
+    assert (after.effort, after.tier) == ("max", "frontier") != (before.effort, before.tier)
+    again = decide.Model(decide.WEIGHTS, personal)
+    assert again.predict(prompt, 0, "claude").effort == "max", "corrections are kept"
+    assert m.predict("fix the typo in the README", 0, "claude").effort == easy.effort, \
+        "a correction stays local to messages like it"
+
+
+def test_harness_auto_effort_and_model_reach_the_agent():
+    from ccsm import app, decide
+    os.environ["CCSM_HOME"] = str(Path(_TMP) / "auto" / "home")
+    repo = Path(_TMP) / "auto" / "repo"
+    repo.mkdir(parents=True)
+    decide._MODEL.clear()
+    script = ("import sys,json;sys.stdin.read();"
+              "print(json.dumps({'type':'item.completed','item':{'type':'agent_message',"
+              "'text':' '.join(sys.argv[1:])}}))")
+    fake = ag.Agent("claude", "Claude Code", sys.executable, chat=["-c", script], fmt="codex",
+                    effort_args=["--effort", "{effort}"],
+                    tier_models={"fast": "m-fast", "balanced": "m-bal", "strong": "m-strong",
+                                 "frontier": "m-front"})
+    saved = ag.BUILTIN
+    ag.BUILTIN = [fake]
+
+    async def scenario(h, pilot):
+        for command in ("/effort auto", "/model auto", "fix the typo in the README",
+                        "/effort high", "/model default", "fix the typo in the README"):
+            h.composer.value = command
+            await pilot.press("enter")
+            await wait_idle(h, pilot)
+        h.action_skills()
+        await pilot.pause(0.3)
+        skills = type(h.screen).__name__
+        await pilot.press("escape")
+        h.action_browse()
+        await pilot.pause(0.3)
+        browser = type(h.screen).__name__
+        await pilot.press("escape")
+        return h.thread.turns, skills, browser
+
+    try:
+        h, (turns, skills, browser) = drive(lambda: app.Harness(cwd=repo), scenario)
+    finally:
+        ag.BUILTIN = saved
+    first, second = ["".join(v for k, v in t.events if k == "text") for t in turns]
+    assert "--effort low" in first and "--model m-fast" in first, first
+    assert turns[0].auto and any(k == "note" and "auto:" in v for k, v in turns[0].events)
+    assert "--effort high" in second and "--model" not in second, second
+    assert skills == "SkillsScreen" and browser == "BrowserScreen"
+    personal = Path(os.environ["CCSM_HOME"]) / "decider-personal.json"
+    assert personal.exists(), "changing what auto picked teaches the decision model"
+
+
+def test_ruledrop_dashboard_browses_installs_and_edits():
+    import ruledrop as rd
+    from ruledrop import dashboard as dash
+    root = Path(_TMP) / "rd-dash"
+    root.mkdir()
+    (root / "AGENTS.md").write_text("", encoding="utf-8")
+    market = [{"name": "code-review", "description": "reviews", "tags": ["quality"],
+               "compatibleIDEs": []},
+              {"name": "git-workflow", "description": "commits", "tags": ["git"],
+               "compatibleIDEs": []}]
+    texts = {"code-review": "# Code review", "git-workflow": "# Git"}
+    saved = (rd.fetch_skill, dash.fetch_skill, dash.fetch_skill_list, dash.fetch_set_list)
+    fetch = lambda n: ({"name": n, "description": "", "tags": [], "compatibleIDEs": []},  # noqa: E731
+                       texts[n])
+    rd.fetch_skill = dash.fetch_skill = fetch
+    dash.fetch_skill_list = lambda: market
+    dash.fetch_set_list = lambda: [{"name": "starter", "description": "x",
+                                    "skills": ["git-workflow"]}]
+
+    async def run():
+        app = dash.DashboardApp(root)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.6)
+            screen = app.screen
+            await pilot.press("tab")                       # into the list
+            screen.query_one("#m-list").focus()
+            await pilot.press("i")                         # install the highlighted skill
+            await pilot.pause(0.6)
+            seen = {"installed": [s["name"] for s in rd.installed(root)]}
+            screen.query_one("#rd-tabs").active = "mine"
+            await pilot.pause(0.2)
+            screen.query_one("#l-list").focus()
+            await pilot.press("n")
+            await pilot.pause(0.2)
+            for ch in "notes":
+                await pilot.press(ch)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            screen.query_one("#l-edit").text = "# notes\nmine"
+            await pilot.press("ctrl+s")
+            await pilot.pause(0.2)
+            seen["local"] = {s["name"]: s["content"] for s in rd.local_skills(root)}
+            screen.query_one("#rd-tabs").active = "installed"
+            await pilot.pause(0.2)
+            screen.query_one("#i-list").focus()
+            await pilot.press("x")
+            await pilot.pause(0.6)
+            seen["after"] = [s["name"] for s in rd.installed(root)]
+            return seen
+
+    try:
+        seen = asyncio.run(run())
+    finally:
+        rd.fetch_skill, dash.fetch_skill, dash.fetch_skill_list, dash.fetch_set_list = saved
+    assert seen["installed"] == ["code-review"], seen
+    assert "ruledrop:code-review:start" not in (root / "AGENTS.md").read_text("utf-8")
+    assert seen["local"].get("notes") == "# notes\nmine", seen["local"]
+    assert seen["after"] == [], seen
 
 
 if __name__ == "__main__":

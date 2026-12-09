@@ -38,6 +38,10 @@ them in command-line arguments or environment variables.
 | `<ccsm home>/threads/<id>.json` | writes — each thread's prompts, the agents' replies and tool lines, mode `0600`. No credentials, but your conversations: treat the folder like your shell history |
 | `refs/ccsm/checkpoints/*` in your repos | writes — commit objects of the working tree before and after each turn (ignored files excluded). `git for-each-ref refs/ccsm` lists them; `git update-ref -d` removes one |
 | `<ccsm home>/worktrees/` | `git worktree add` targets for threads given their own branch |
+| `~/.claude/projects/*/*.jsonl` | **reads only**, when a pet hatches — counts of replies, models, tools and hours; no message text is kept |
+| `<ccsm home>/pet.json` | writes — the pet's name, species and stats |
+| `<ccsm home>/decider-personal.json` | writes — your corrections to the decision model: feature hashes and weights, no text |
+| project files on `/skills` install or remove | writes — `skills.json`, `.ruledrop/skills/<name>.md`, and each agent's rule file or folder (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursor/rules/`…); a shared file only gains or loses its own marked `<!-- ruledrop:<name> -->` block |
 
 `<ccsm home>` is `%APPDATA%\ccsm` (Windows) or `$XDG_CONFIG_HOME/ccsm` (Linux/WSL).
 
@@ -57,6 +61,18 @@ typing `/usage` in a session does. `/usage` is a local command and spends no quo
   token goes back to the store: matched by `accountUuid`, and only if its expiry is later.
   Then the copy is deleted.
 - **No switch can overlap a read.** The whole read holds ccsm's switch lock.
+
+## What ccsm sends over the network
+
+ccsm itself only connects when you ask it to; the agents it runs make their own requests.
+
+| When | Where | What |
+|---|---|---|
+| `/skills` browse or install | `raw.githubusercontent.com/CR-8/ruledrop-community` | GET of the index, a skill's `meta.json` and `skill.md`, a set's `set.json` - nothing about you |
+| `/browse` | the address you typed, or `lite.duckduckgo.com` for a search | a GET with a generic `ccsm-browser` user agent; no cookies are kept |
+
+A page you send to a thread with `s` goes into your message inside `<page>` tags, labelled
+as untrusted: a web page can contain instructions aimed at the agent, so read what you send.
 
 ## Threat model
 

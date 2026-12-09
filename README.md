@@ -118,7 +118,7 @@ agent's own UI · `y` copy reply · `u` undo turn · `r` redo · `d` diff · `w`
 **Slash commands** (type `/` for the menu): `/new` `/clear` `/resume` `/rewind` `/undo`
 `/redo` `/compact` · `/model` `/agent` `/mode` `/plan` · `/review` `/init` · `/diff` ·
 `/status` `/usage` `/redeem` · `/bind` `/unbind` `/rule` `/rules` · `/switch` `/adopt` `/add`
-`/remove` `/rename-account` · `/worktree` `/commit` `/push` `/pr` · `/export` `/copy` `/editor` · `/rename`
+`/remove` `/rename-account` · `/effort` `/skills` `/browse` `/theme` `/pet` · `/worktree` `/commit` `/push` `/pr` · `/export` `/copy` `/editor` · `/rename`
 `/pin` `/archive` · `/open` · `/help` `/exit`. `/clear` starts a new thread, as in Claude
 Code; `/compact` keeps the thread and starts a fresh agent session that carries the
 conversation. Undo and rewind keep what they replaced, so `/redo` brings it back.
@@ -132,12 +132,17 @@ file in `$EDITOR`. A theme file only needs the keys it changes:
 `{"base": "tide", "accent": "#ff4fa3", "ramp": ["#...", "#...", "#...", "#...", "#..."]}`.
 Keys: `bg surface panel raised line text muted faint accent ok warn err empty ramp`.
 
-**Your pet.** `/pet` (or `ctrl+x z`) hatches a pixel pet from your chat history: the agent
-you use most picks its species, your most-used word names it, and when you work and how
-often things break give it traits and a hat. It gains XP from every finished turn, gets
-hungry and sleepy over time, and lives at the bottom of the sidebar and on the new-thread
-screen. In its screen: `f` feed · `p` pat · `g` play · `t` talk · `r` rename · `h` hatch a
-new one from your history as it is now.
+**Your pet.** `/pet` (or `ctrl+x z`) hatches a pet drawn from how you use Claude Code. The
+pets are the 25 creatures of 0x72's [DungeonTileset II](https://0x72.itch.io/dungeontileset-ii)
+(CC0), with their own idle animations, in four tiers: common, uncommon, rare, legendary.
+ccsm reads counts from Claude Code's session logs (`~/.claude/projects`: replies, models,
+tools, hours - never the text) and your ccsm threads; the more you use it, the better the
+odds of a rare draw, and your habits tilt it - night work toward the undead, a Bash-heavy
+terminal toward orcs and goblins, lots of edits toward knights, the biggest models toward
+wizards, many projects toward elves. One in sixteen is shiny. The same use always draws the
+same pet. It gains XP from every finished turn, gets hungry and sleepy over time, and lives
+at the bottom of the sidebar and on the new-thread screen. In its screen: `f` feed · `p` pat
+· `g` play · `t` talk · `r` rename · `h` hatch a new one from your use as it is now.
 The pet is drawn at 128 x 128 real pixels in terminals with Kitty graphics or Sixel
 (Ghostty, Kitty, WezTerm, Windows Terminal 1.22+) once the optional extra is installed:
 `pip install "ccsm[pixels]"` (or `pip install "textual-image[textual]"`). Without it, or
@@ -146,6 +151,28 @@ in other terminals, it is drawn as 32 x 32 half-block text.
 **Models** are shown by their real ids (`claude-opus-5-5`, `gpt-6-luna`…). "Default" shows
 the model a default turn actually runs: as the agent last reported it, else from the
 agent's own settings. Each turn's footer names the model it ran on.
+
+**Auto: effort and model per message.** Pick `auto` in the model picker or `/effort auto`,
+and a small decision model (2.4 MB, `ccsm/decider.bin`, plain Python) reads each message
+and picks the effort (`low` … `max`, passed as Claude Code's `--effort` or Codex's
+`model_reasoning_effort`) and a model tier (Claude: haiku, sonnet, opus, fable). The turn
+says what it picked and which words decided it. Change what it picked and it learns:
+your corrections are kept in `<ccsm home>/decider-personal.json`. It is a two-headed
+softmax over hashed words, word pairs and the message's shape, trained on a generated set
+of labelled coding requests (`tools/train_decider.py`): on held-out data it lands within
+one effort level 96% of the time, and 12 of 13 hand-written requests within one level on
+both heads.
+
+**Skills.** `/skills` (or `ctrl+x k`) opens [ruledrop](https://github.com/CR-8/ruledrop)'s
+manager, now a Python library in this repo (`ruledrop/`, also `python -m ruledrop`): browse
+the community marketplace, install a skill into every agent the project uses (Claude Code's
+`CLAUDE.md`, Codex's `AGENTS.md`, Gemini's `GEMINI.md`, Cursor's rules and 13 more),
+install community sets, make your own sets and your own skills, and remove them again.
+
+**Browser.** `/browse <address or search>` (or `ctrl+x i`) opens a text browser: pages
+become Markdown with the site's menus and sidebars left out, searches go to DuckDuckGo's
+lite page, links are listed and numbered, `b` / `f` go back and forward, and `s` puts the
+page into your message as context, marked as untrusted.
 
 **Look.** A new thread opens on an overview: tokens per hour for the last day, stacked by
 agent, and the room left on each agent's account. Accounts in the sidebar show segmented
@@ -392,7 +419,7 @@ CredentialStore
 
 ```bash
 python tests/test_ccsm.py      # 32 tests · no network · no accounts · no Claude Code
-python tests/test_harness.py   # 27 tests · fake agents and temp git repos · needs textual
+python tests/test_harness.py   # 32 tests · fake agents and temp git repos · needs textual
 python -m pyflakes ccsm tests
 ```
 
@@ -416,7 +443,10 @@ two real subscription accounts.
 | `threads.py` | Persistent threads and turns, per project |
 | `gitops.py` | Hidden per-turn checkpoints, diff, revert, worktrees, commit / push / PR |
 | `app.py` | The harness UI (Textual): layout, keys, threads, accounts |
-| `pet.py` | The pet: hatched from history, pixel sprites, moods, its screen |
+| `pet.py` | The pet: drawn from your Claude Code use, CC0 sprites (`sprites.json`), moods, its screen |
+| `decide.py` | The decision model: effort and model tier per message; `decider.bin` holds its weights |
+| `browser.py` | The text browser: fetch, HTML to Markdown, search, history |
+| `ruledrop/` | ruledrop in Python: marketplace, `skills.json`, 17 agent adapters, sets, CLI, dashboard |
 | `ui.py` | Its look and themes: palette, meters, the usage chart, the composer and overlays; gauge, line gauge, sparkline and table ported from [terminui](https://github.com/ahmadawais/terminui) |
 
 Textual is the one runtime dependency, for the harness. The classic manager and every
@@ -448,6 +478,13 @@ Textual is missing.
   help only promises `latest` or an index. If it refuses, `/new` starts a fresh session.
 - **Agents don't share context.** Switching agent mid-chat starts that agent's own session;
   it does not see what the previous agent said.
+
+## Credits
+
+Pet sprites: [DungeonTileset II](https://0x72.itch.io/dungeontileset-ii) by 0x72, released
+under CC0 (public domain); rebuilt into `ccsm/sprites.json` by `tools/build_sprites.py`.
+Widget ideas ported from [terminui](https://github.com/ahmadawais/terminui) (Apache-2.0).
+Skills and sets: the [ruledrop community](https://github.com/CR-8/ruledrop-community).
 
 ## Contributing
 
