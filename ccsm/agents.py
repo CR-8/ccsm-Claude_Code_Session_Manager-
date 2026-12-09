@@ -96,7 +96,8 @@ BUILTIN = [
           modes={"auto-edit": ["--permission-mode", "acceptEdits"],
                  "full": ["--dangerously-skip-permissions"],
                  "plan": ["--permission-mode", "plan"]},
-          models=["fable", "opus", "sonnet", "haiku"], limits="claude"),
+          models=["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5",
+                  "claude-haiku-5-5"], limits="claude"),
     Agent("codex", "Codex", "codex", fmt="codex",
           chat=["exec", "--json", "--skip-git-repo-check"],
           resume=["resume", "{session}"],
@@ -240,7 +241,7 @@ def _claude(e: dict) -> list:
         return [("tool", f"{b.get('name')} {brief(b.get('input'))}".strip())
                 for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
     if t == "system" and e.get("subtype") == "init":
-        return [("session", e.get("session_id"))]
+        return [("session", e.get("session_id")), ("model", e.get("model"))]
     if t == "rate_limit_event":
         found = ((e.get("rate_limit_info") or {}).get("unifiedWindows") or {})
         windows = {k: {"used_percentage": float(w["utilization"]) * 100,
@@ -317,7 +318,7 @@ def _opencode(e: dict) -> list:
 def _gemini(e: dict) -> list:
     t = e.get("type")
     if t == "init":
-        return [("session", e.get("session_id"))]
+        return [("session", e.get("session_id")), ("model", e.get("model"))]
     if t == "message" and e.get("role") == "assistant":
         return [("text", e.get("content", ""))]
     if t == "tool_use":
@@ -475,6 +476,35 @@ def codex_limits(home=None, max_files: int = 80) -> dict:
         if windows:
             out[uid] = {"windows": windows, "seen": path.stat().st_mtime}
     return out
+
+
+# Claude Code's aliases and the model each one means today; a real reply's init event
+# (the "model" event) always wins over this table.
+CLAUDE_ALIASES = {"fable": "claude-fable-5-2", "opus": "claude-opus-5-5",
+                  "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
+
+
+def default_model(agent: Agent) -> str | None:
+    """The model an agent runs when none is picked, from the agent's own settings."""
+    try:
+        if agent.id == "claude":
+            home = os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"
+            value = json.loads(Path(home).expanduser().joinpath("settings.json")
+                               .read_text("utf-8")).get("model")
+            return CLAUDE_ALIASES.get(value, value) if isinstance(value, str) else None
+        if agent.id == "codex":
+            text = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser() \
+                .joinpath("config.toml").read_text("utf-8")
+            m = re.search(r'^model\s*=\s*"([^"]+)"', text, re.M)
+            return m.group(1) if m else None
+        if agent.id == "gemini":
+            value = json.loads(Path("~/.gemini/settings.json").expanduser()
+                               .read_text("utf-8")).get("model")
+            value = value.get("name") if isinstance(value, dict) else value
+            return value if isinstance(value, str) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+    return None
 
 
 def list_models(agent: Agent) -> list[str]:

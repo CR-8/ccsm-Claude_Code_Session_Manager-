@@ -123,6 +123,26 @@ agent's own UI · `y` copy reply · `u` undo turn · `r` redo · `d` diff · `w`
 Code; `/compact` keeps the thread and starts a fresh agent session that carries the
 conversation. Undo and rewind keep what they replaced, so `/redo` brings it back.
 
+**Themes.** `/theme` (or `ctrl+x t`) opens the theme picker; moving the cursor previews
+each one live and `esc` goes back. Built in: `ember` (default), `mono`, `phosphor`, `tide`,
+`crimson`, `notebook` and `paper` (light). Make your own: `/theme new <name>` copies the
+current one to `<ccsm home>/themes/<name>.json`; `/theme set accent #ff4fa3` changes one
+colour (on a built-in theme it saves a `<name>-custom` copy first); `/theme edit` opens the
+file in `$EDITOR`. A theme file only needs the keys it changes:
+`{"base": "tide", "accent": "#ff4fa3", "ramp": ["#...", "#...", "#...", "#...", "#..."]}`.
+Keys: `bg surface panel raised line text muted faint accent ok warn err empty ramp`.
+
+**Your pet.** `/pet` (or `ctrl+x z`) hatches a pixel pet from your chat history: the agent
+you use most picks its species, your most-used word names it, and when you work and how
+often things break give it traits and a hat. It gains XP from every finished turn, gets
+hungry and sleepy over time, and lives at the bottom of the sidebar and on the new-thread
+screen. In its screen: `f` feed · `p` pat · `g` play · `t` talk · `r` rename · `h` hatch a
+new one from your history as it is now.
+
+**Models** are shown by their real ids (`claude-opus-5-5`, `gpt-6-luna`…). "Default" shows
+the model a default turn actually runs: as the agent last reported it, else from the
+agent's own settings. Each turn's footer names the model it ran on.
+
 **Look.** A new thread opens on an overview: tokens per hour for the last day, stacked by
 agent, and the room left on each agent's account. Accounts in the sidebar show segmented
 meters per usage window.
@@ -368,7 +388,7 @@ CredentialStore
 
 ```bash
 python tests/test_ccsm.py      # 32 tests · no network · no accounts · no Claude Code
-python tests/test_harness.py   # 21 tests · fake agents and temp git repos · needs textual
+python tests/test_harness.py   # 27 tests · fake agents and temp git repos · needs textual
 python -m pyflakes ccsm tests
 ```
 
@@ -392,7 +412,8 @@ two real subscription accounts.
 | `threads.py` | Persistent threads and turns, per project |
 | `gitops.py` | Hidden per-turn checkpoints, diff, revert, worktrees, commit / push / PR |
 | `app.py` | The harness UI (Textual): layout, keys, threads, accounts |
-| `ui.py` | Its look: palette, meters, the usage chart, the composer and overlays; gauge, line gauge, sparkline and table ported from [terminui](https://github.com/ahmadawais/terminui) |
+| `pet.py` | The pet: hatched from history, pixel sprites, moods, its screen |
+| `ui.py` | Its look and themes: palette, meters, the usage chart, the composer and overlays; gauge, line gauge, sparkline and table ported from [terminui](https://github.com/ahmadawais/terminui) |
 
 Textual is the one runtime dependency, for the harness. The classic manager and every
 subcommand are standard library only, and `ccsm` falls back to the classic manager if

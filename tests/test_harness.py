@@ -707,6 +707,215 @@ def test_renaming_an_account_keeps_its_id_sign_in_and_bindings():
     assert bound_profile(again, thread, "codex", [])[0].name == "Day job"
 
 
+def test_themes_built_in_custom_and_checked():
+    from ccsm import ui
+    os.environ["CCSM_HOME"] = str(Path(_TMP) / "themes" / "home")
+    assert set(ui.THEMES) >= {"ember", "mono", "phosphor", "tide", "crimson", "notebook", "paper"}
+    for name, values in ui.THEMES.items():
+        assert set(ui.KEYS) <= set(values) and len(values["ramp"]) == 5, name
+    folder = ui.themes_dir()
+    folder.mkdir(parents=True)
+    (folder / "neon.json").write_text(json.dumps({"base": "tide", "accent": "#FF4FA3"}), "utf-8")
+    neon = ui.theme_values("neon")
+    assert neon["accent"] == "#FF4FA3" and neon["bg"] == ui.THEMES["tide"]["bg"]
+    assert ui.custom_themes() == ["neon"]
+    for bad, why in (({"accent": "pink-ish"}, "accent"), ({"sparkle": "#fff"}, "unknown"),
+                     ({"ramp": ["#000"]}, "five")):
+        (folder / "bad.json").write_text(json.dumps(bad), "utf-8")
+        try:
+            ui.theme_values("bad")
+            raise AssertionError(f"{bad} must be refused")
+        except ValueError as exc:
+            assert why in str(exc), exc
+    try:
+        ui.theme_values("nope")
+        raise AssertionError("an unknown theme must be refused")
+    except ValueError:
+        pass
+    ui.C.use("neon", neon)
+    assert ui.meter(100, 2).style == ui.C.text, "renderers read the palette in use"
+    ui.C.use("ember", ui.THEMES["ember"])
+
+
+def test_harness_switches_previews_and_customises_themes():
+    from ccsm import app, ui
+    os.environ["CCSM_HOME"] = str(Path(_TMP) / "uitheme" / "home")
+    repo = Path(_TMP) / "uitheme" / "repo"
+    repo.mkdir(parents=True)
+
+    async def scenario(h, pilot):
+        seen = {"start": ui.C.name}
+        h.composer.value = "/theme mono"
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        seen["mono"] = (ui.C.name, h.prefs.get("theme"), str(h.get_css_variables()["c-line"]))
+        h.action_themes()
+        await pilot.pause(0.2)
+        await pilot.press("down")                               # previews the next theme
+        await pilot.pause(0.2)
+        seen["preview"] = ui.C.name
+        await pilot.press("escape")                             # and goes back
+        await pilot.pause(0.3)
+        seen["reverted"] = ui.C.name
+        h.composer.value = "/theme set accent #ff4fa3"          # forks the built-in
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        seen["set"] = (ui.C.name, ui.C.accent, ui.C.bg)
+        h.composer.value = "/theme set accent nope"
+        await pilot.press("enter")
+        await pilot.pause(0.2)
+        seen["kept"] = ui.C.accent
+        return seen
+
+    try:
+        h, seen = drive(lambda: app.Harness(cwd=repo), scenario)
+    finally:
+        ui.C.use("ember", ui.THEMES["ember"])
+    assert seen["start"] == "ember"
+    assert seen["mono"][:2] == ("mono", "mono"), seen["mono"]
+    assert seen["mono"][2].lower().endswith(ui.THEMES["mono"]["line"].lower().lstrip("#")) or \
+        ui.THEMES["mono"]["line"].lower() in seen["mono"][2].lower(), seen["mono"]
+    assert seen["preview"] != "mono" and seen["reverted"] == "mono", seen
+    assert seen["set"] == ("mono-custom", "#FF4FA3", ui.THEMES["mono"]["bg"]), seen["set"]
+    assert seen["kept"] == "#FF4FA3", "a bad colour must not change the theme"
+    saved = json.loads((ui.themes_dir() / "mono-custom.json").read_text("utf-8"))
+    assert saved["base"] == "mono" and saved["accent"] == "#FF4FA3"
+
+
+def _history_threads(tag: str, agent: str, prompts: list, status: str = "done",
+                     hour: int = 14):
+    from ccsm.threads import ThreadStore
+    store = ThreadStore(Path(_TMP) / tag)
+    t = store.new(str(Path(_TMP)), agent)
+    base = time.mktime((2026, 12, 1, hour, 0, 0, 0, 0, -1))
+    for i, prompt in enumerate(prompts):
+        turn = t.start(prompt)
+        turn.started, turn.status = base + i * 60, status
+        turn.events.append(["diffstat", "1 file +1 −0"])
+    return [t]
+
+
+def test_pets_hatch_from_history_the_same_way_every_time():
+    from ccsm import pet as pets
+    day = _history_threads("pet-day", "codex", ["fix the parser bug"] * 6)
+    h = pets.history(day)
+    assert h["turns"] == 6 and h["words"][0] == "parser" and h["shipped"] == 6, h
+    one, two = pets.hatch(h, now=1000.0), pets.hatch(h, now=1000.0)
+    assert one == two, "the same history hatches the same pet"
+    assert one["species"] == "bot" and "shipper" in one["traits"] and one["hat"] == "crown"
+    assert one["name"].lower().startswith("pars"), one["name"]
+    night = pets.history(_history_threads("pet-night", "claude", ["tune the cache"] * 5,
+                                          hour=2))
+    owl = pets.hatch(night)
+    assert "night owl" in owl["traits"] and owl["species"] == "ghost", owl
+    assert pets.hatch(pets.history([]))["traits"] == ["curious"]
+
+    grid = pets._grid(pets.SPECIES[one["species"]], one["seed"])
+    assert all(row == row[::-1] for row in grid), "the body is mirror-symmetric"
+    rows = pets.pixels(one)
+    assert len(rows) == len(pets.SPECIES["bot"]) + pets.PAD and len(rows[0]) == 16
+    hat_colour = pets.HAT_COLOURS["y"]
+    assert any(hat_colour in row for row in rows[:pets.PAD + 2]), "a shipper wears its crown"
+    assert len(pets.big(rows).plain.splitlines()[0]) == 32
+    assert len(pets.small(rows).plain.splitlines()) == (len(rows) + 1) // 2
+
+
+def test_a_pet_gets_hungry_grows_and_answers():
+    from ccsm import pet as pets
+    p = pets.hatch(pets.history(_history_threads("pet-life", "claude", ["refactor"] * 3)),
+                   now=0.0)
+    pets.tick(p, now=10 * 3600)
+    assert p["hunger"] == 60.0 and p["energy"] == 100.0 and p["happiness"] == 55.0, p
+    before = p["hunger"]
+    assert pets.feed(p)[0] == "nom nom nom" and p["hunger"] == before - 35
+    p["hunger"] = 5
+    assert "full" in pets.feed(p)[0]
+    p["energy"] = 10
+    assert "sleepy" in pets.play(p)[0].lower() and pets.mood(p) == "sleepy"
+    p["energy"] = 80
+    happy = p["happiness"]
+    pets.pat(p)
+    assert p["happiness"] == happy + 8
+    grew = None
+    for _ in range(10):
+        grew = pets.on_turn(p, "done", 0) or grew
+    assert grew and "level 2" in grew, (grew, p["xp"])
+    assert pets.level(pets.xp_for(5)) == 5
+
+
+def test_harness_hatches_and_plays_with_the_pet():
+    from ccsm import app, pet as pets
+    os.environ["CCSM_HOME"] = str(Path(_TMP) / "uipet" / "home")
+    repo = Path(_TMP) / "uipet" / "repo"
+    repo.mkdir(parents=True)
+
+    async def scenario(h, pilot):
+        seen = {"before": h.pet}
+        await pilot.press("ctrl+x", "z")                        # leader, then z: the pet
+        await pilot.pause(0.5)
+        seen["screen"] = isinstance(h.screen, pets.PetScreen)
+        hunger = h.pet["hunger"]
+        await pilot.press("f")
+        await pilot.pause(0.2)
+        seen["fed"] = (hunger, h.pet["hunger"])
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        seen["line"] = str(h.query_one("#petline").render())
+        return seen
+
+    h, seen = drive(lambda: app.Harness(cwd=repo), scenario)
+    assert seen["before"] is None and seen["screen"], seen
+    assert seen["fed"][1] == max(0.0, seen["fed"][0] - 35), seen["fed"]
+    assert h.pet["name"] in seen["line"] and "lv 1" in seen["line"], seen["line"]
+    assert abs(pets.load()["hunger"] - h.pet["hunger"]) < 0.01, "the pet is saved"
+
+
+def test_models_are_real_ids_and_default_is_what_the_agent_reports():
+    claude = ag.BUILTIN[0]
+    assert all(m.startswith("claude-") for m in claude.models), claude.models
+    init = '{"type":"system","subtype":"init","session_id":"s-1","model":"claude-opus-5-5"}'
+    assert ag.parse_line("claude", init) == [("session", "s-1"), ("model", "claude-opus-5-5")]
+    home = Path(_TMP) / "models"
+    (home / "codex").mkdir(parents=True)
+    (home / "codex" / "config.toml").write_text('model = "gpt-6-luna"\n', encoding="utf-8")
+    (home / "claude").mkdir()
+    (home / "claude" / "settings.json").write_text('{"model": "opus"}', encoding="utf-8")
+    saved = {k: os.environ.get(k) for k in ("CODEX_HOME", "CLAUDE_CONFIG_DIR")}
+    os.environ["CODEX_HOME"], os.environ["CLAUDE_CONFIG_DIR"] = str(home / "codex"), \
+        str(home / "claude")
+    try:
+        assert ag.default_model(ag.BUILTIN[1]) == "gpt-6-luna"
+        assert ag.default_model(claude) == "claude-opus-5-5", "an alias resolves to its id"
+    finally:
+        for k, v in saved.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    from ccsm import app
+    os.environ["CCSM_HOME"] = str(home / "home")
+    repo = home / "repo"
+    repo.mkdir()
+    script = ("import sys,json;sys.stdin.read();"
+              "print(json.dumps({'type':'system','subtype':'init','session_id':'s',"
+              "'model':'claude-sonnet-5-5'}));"
+              "print(json.dumps({'type':'result','result':'hi','usage':{}}))")
+    fake = ag.Agent("claude", "Claude Code", sys.executable, chat=["-c", script], fmt="claude")
+    saved_builtin = ag.BUILTIN
+    ag.BUILTIN = [fake]
+
+    async def scenario(h, pilot):
+        h.composer.value = "hello"
+        await pilot.press("enter")
+        await wait_idle(h, pilot)
+        return str(h.query_one("#c-model").render()), h.thread.turns[0].events
+
+    try:
+        h, (label, events) = drive(lambda: app.Harness(cwd=repo), scenario)
+    finally:
+        ag.BUILTIN = saved_builtin
+    assert "claude-sonnet-5-5 · default" in label, label
+    assert ["model", "claude-sonnet-5-5"] in events
+
+
 if __name__ == "__main__":
     import shutil
 

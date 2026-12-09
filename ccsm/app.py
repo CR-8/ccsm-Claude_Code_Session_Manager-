@@ -29,20 +29,21 @@ from textual import on, work
 from textual.app import App, ComposeResult, SuspendNotSupported, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.widgets import Collapsible, Digits, Markdown, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
-from . import __version__, agents as ag, auth, gitops
+from . import __version__, agents as ag, auth, gitops, pet as pets
 from .accounts import (accounts_for, bound_profile, load_rules, redeem_pick, room,
                        rules_path, save_rules)
 from .credentials import _write_private
 from .profiles import ccsm_home, mask_email, slugify
 from .switcher import SwitchError, ccsm_lock
 from .threads import ThreadStore, project_root
-from .ui import (ACCENT, BG, ERR, FAINT, LINE, MUTED, OK, PANEL, RAISED, RAMP, SURFACE, TEXT,
-                 THEME, WARN, Ask, Chip, Composer, Keys, Pick, age, bracket, chart, chip,
-                 elapsed, gauge, glyph, level, line_gauge, meter, si, spaced, sparkline,
-                 table)
+from .ui import (KEYS, THEMES, C, Ask, Chip, Composer, Keys, Pick, age, bracket, chart, chip,
+                 colour as parse_colour, custom_themes, elapsed, gauge, glyph, level, line_gauge, meter,
+                 save_theme, si, spaced, sparkline, swatch, table, textual_theme, theme_values,
+                 themes_dir)
 from .usage import clock
 
 MODE_SHORT = {"supervised": "Ask", "auto-edit": "Edit", "full": "Full", "plan": "Plan"}
@@ -86,6 +87,8 @@ SLASH = [
     ("add", True, "sign in another account"),
     ("remove", True, "forget an account"),
     ("rename-account", True, "<name> <new name> - change an account's name"),
+    ("theme", False, "themes: pick one, or new / set / edit your own"),
+    ("pet", False, "your pet, hatched from your chat history"),
     ("worktree", False, "this thread on its own branch and folder"),
     ("commit", False, "git add -A and commit"),
     ("push", False, "git push"),
@@ -114,6 +117,7 @@ LEADER = [
                        ("d", "cycle_diff", "diff"), ("w", "worktree", "worktree"),
                        ("s", "status", "status"), ("R", "redeem", "redeem a reset"),
                        ("h", "shortcuts", "help"), ("q", "quit", "quit")]),
+    ("You", [("t", "themes", "themes"), ("z", "pet", "pet")]),
 ]
 SHORTCUTS = [
     ("Compose", [("enter", "send · queues while busy"), ("shift+enter", "new line"),
@@ -131,96 +135,110 @@ SHORTCUTS = [
 
 class Harness(App):
     TITLE = "ccsm"
-    CSS = f"""
-    Screen {{ background: {BG}; }}
-    * {{ scrollbar-size-vertical: 1; scrollbar-size-horizontal: 1; scrollbar-background: {BG};
-         scrollbar-background-hover: {BG}; scrollbar-background-active: {BG};
-         scrollbar-color: {LINE}; scrollbar-color-hover: {FAINT};
-         scrollbar-color-active: {ACCENT}; scrollbar-corner-color: {BG}; }}
-    #side {{ width: 40; background: {SURFACE}; border-right: solid {LINE}; padding: 1 1 0 1; }}
-    #brand {{ height: 1; padding: 0 1; }}
-    #workspace, #search {{ height: 3; border: round {LINE}; padding: 0 1; margin-top: 1;
-                           background: {SURFACE}; }}
-    #workspace:hover, #search:hover {{ border: round {FAINT}; }}
-    .section {{ height: 1; padding: 0 1; margin-top: 1; }}
-    OptionList {{ background: {SURFACE}; border: none; padding: 0; scrollbar-size-vertical: 1; }}
-    OptionList:focus {{ border: none; }}
-    OptionList > .option-list--option-highlighted {{ background: {RAISED}; }}
-    #threads {{ height: 1fr; }}
-    #agents {{ height: auto; max-height: 8; }}
-    #accounts {{ height: auto; max-height: 16; }}
-    #main {{ width: 1fr; }}
-    #header {{ height: auto; padding: 1 3 0 3; border-bottom: solid {LINE}; }}
-    #title {{ width: 1fr; height: 2; }}
-    #status {{ width: auto; height: 1; padding: 0 2; margin-top: 1; }}
-    #tabs {{ width: auto; height: 1; margin: 1 0 1 0; background: {PANEL}; }}
-    #tabs Chip {{ width: auto; padding: 0 1; color: {MUTED}; }}
-    #tabs Chip:hover {{ color: {TEXT}; }}
-    #tabs Chip.on {{ background: {TEXT}; color: {BG}; text-style: bold; }}
-    #tabs .div {{ width: auto; color: {FAINT}; }}
-    #body {{ height: 1fr; }}
-    #log {{ width: 1fr; padding: 0 3; }}
-    #diffpane {{ width: 50%; display: none; border-left: solid {LINE}; }}
-    #diffpane.open {{ display: block; }}
-    #difftitle {{ height: 1; padding: 0 1; background: {PANEL}; }}
-    #diffscroll {{ padding: 0 1; }}
-    #card {{ height: auto; margin: 0 2; border: round {LINE}; background: {PANEL};
-             padding: 0 1; }}
-    #card:focus-within {{ border: round {ACCENT} 70%; }}
-    #card.shell {{ border: round {WARN}; }}
-    #menu {{ display: none; height: auto; max-height: 10; background: {PANEL};
-             border-bottom: solid {LINE}; }}
-    #menu.open {{ display: block; }}
-    #menu > .option-list--option-highlighted {{ background: {RAISED}; }}
-    #prompt {{ height: auto; min-height: 2; max-height: 12; background: {PANEL}; border: none;
-               padding: 0; }}
-    #row {{ height: 1; margin-top: 1; }}
-    #row Chip {{ width: auto; margin-right: 1; color: {MUTED}; }}
-    #row Chip:hover {{ color: {TEXT}; }}
-    #c-add {{ background: {RAISED}; color: {TEXT}; }}
-    #c-state {{ width: 1fr; }}
-    #row .seg {{ margin: 0; padding: 0 1; background: {RAISED}; }}
-    #row .seg.on {{ background: {TEXT}; color: {BG}; text-style: bold; }}
-    #row .seg.on.danger {{ background: {ERR}; }}
-    #c-send {{ margin-left: 2; background: {OK}; color: {BG}; text-style: bold; }}
-    #c-send.stop {{ background: {ERR}; }}
-    #hints {{ height: 1; padding: 0 3; }}
-    .user {{ background: {PANEL}; border-left: tall {ACCENT}; padding: 0 1; margin-top: 1;
-             color: {TEXT}; }}
-    .who {{ margin-top: 1; }}
-    .footer {{ margin-bottom: 1; }}
-    .note {{ color: {MUTED}; }}
-    .error {{ color: {ERR}; }}
-    Markdown {{ background: {BG}; margin: 0; padding: 0; }}
-    Collapsible {{ border: none; padding: 0; margin: 0; background: {BG}; }}
-    CollapsibleTitle {{ color: {MUTED}; padding: 0; }}
-    CollapsibleTitle:hover {{ color: {TEXT}; background: {BG}; }}
-    .tool {{ color: {MUTED}; padding-left: 2; }}
-    #home {{ height: auto; padding: 2 0 1 0; }}
-    .hero {{ height: auto; }}
-    #starters {{ height: auto; margin-top: 1; }}
-    #starters Chip {{ width: auto; border: round {LINE}; padding: 0 1; margin-right: 1;
-                      color: {MUTED}; }}
-    #starters Chip:hover {{ border: round {ACCENT}; color: {TEXT}; }}
-    .stats {{ height: auto; margin-top: 2; }}
-    .panel {{ height: auto; border: round {LINE}; padding: 0 1; margin-top: 1;
-              border-title-color: {MUTED}; border-subtitle-color: {FAINT}; }}
-    .rooms {{ height: auto; }}
-    .room {{ width: 1fr; height: auto; border: round {LINE}; padding: 0 1; margin: 1 1 0 0;
-             border-title-color: {MUTED}; border-subtitle-color: {FAINT}; }}
-    .bignum {{ height: 3; }}
-    .bignum Digits {{ width: auto; color: {TEXT}; }}
-    .bignum Static {{ width: auto; padding: 1 0 0 1; color: {MUTED}; }}
-    Ask, Pick, Keys {{ align: center middle; background: {BG} 70%; }}
-    .modal {{ width: 76; height: auto; max-height: 85%; border: round {ACCENT} 60%;
-              background: {SURFACE}; padding: 1 2; }}
-    .modal-title {{ text-style: bold; color: {TEXT}; margin-bottom: 1; }}
-    .keys {{ width: 100; }}
-    .keys Horizontal {{ height: auto; }}
-    .keys Horizontal Static {{ width: 1fr; }}
-    .pick Input, .modal Input {{ border: round {LINE}; background: {BG}; }}
-    .pick OptionList {{ height: auto; max-height: 20; margin-top: 1; }}
-    .muted {{ color: {MUTED}; }}
+    CSS = """
+    Screen { background: $background; }
+    * { scrollbar-size-vertical: 1; scrollbar-size-horizontal: 1; scrollbar-background: $background;
+         scrollbar-background-hover: $background; scrollbar-background-active: $background;
+         scrollbar-color: $c-line; scrollbar-color-hover: $c-faint;
+         scrollbar-color-active: $accent; scrollbar-corner-color: $background; }
+    #side { width: 40; background: $surface; border-right: solid $c-line; padding: 1 1 0 1; }
+    #brand { height: 1; padding: 0 1; }
+    #workspace, #search { height: 3; border: round $c-line; padding: 0 1; margin-top: 1;
+                           background: $surface; }
+    #workspace:hover, #search:hover { border: round $c-faint; }
+    .section { height: 1; padding: 0 1; margin-top: 1; }
+    OptionList { background: $surface; border: none; padding: 0; scrollbar-size-vertical: 1; }
+    OptionList:focus { border: none; }
+    OptionList > .option-list--option-highlighted { background: $c-raised; }
+    #threads { height: 1fr; }
+    #agents { height: auto; max-height: 8; }
+    #accounts { height: auto; max-height: 16; }
+    #main { width: 1fr; }
+    #header { height: auto; padding: 1 3 0 3; border-bottom: solid $c-line; }
+    #title { width: 1fr; height: 2; }
+    #status { width: auto; height: 1; padding: 0 2; margin-top: 1; }
+    #tabs { width: auto; height: 1; margin: 1 0 1 0; background: $panel; }
+    #tabs Chip { width: auto; padding: 0 1; color: $c-muted; }
+    #tabs Chip:hover { color: $foreground; }
+    #tabs Chip.on { background: $foreground; color: $background; text-style: bold; }
+    #tabs .div { width: auto; color: $c-faint; }
+    #body { height: 1fr; }
+    #log { width: 1fr; padding: 0 3; }
+    #diffpane { width: 50%; display: none; border-left: solid $c-line; }
+    #diffpane.open { display: block; }
+    #difftitle { height: 1; padding: 0 1; background: $panel; }
+    #diffscroll { padding: 0 1; }
+    #card { height: auto; margin: 0 2; border: round $c-line; background: $panel;
+             padding: 0 1; }
+    #card:focus-within { border: round $accent 70%; }
+    #card.shell { border: round $warning; }
+    #menu { display: none; height: auto; max-height: 10; background: $panel;
+             border-bottom: solid $c-line; }
+    #menu.open { display: block; }
+    #menu > .option-list--option-highlighted { background: $c-raised; }
+    #prompt { height: auto; min-height: 2; max-height: 12; background: $panel; border: none;
+               padding: 0; }
+    #row { height: 1; margin-top: 1; }
+    #row Chip { width: auto; margin-right: 1; color: $c-muted; }
+    #row Chip:hover { color: $foreground; }
+    #c-add { background: $c-raised; color: $foreground; }
+    #c-state { width: 1fr; }
+    #row .seg { margin: 0; padding: 0 1; background: $c-raised; }
+    #row .seg.on { background: $foreground; color: $background; text-style: bold; }
+    #row .seg.on.danger { background: $error; }
+    #c-send { margin-left: 2; background: $success; color: $background; text-style: bold; }
+    #c-send.stop { background: $error; }
+    #hints { height: 1; padding: 0 3; }
+    .user { background: $panel; border-left: tall $accent; padding: 0 1; margin-top: 1;
+             color: $foreground; }
+    .who { margin-top: 1; }
+    .footer { margin-bottom: 1; }
+    .note { color: $c-muted; }
+    .error { color: $error; }
+    Markdown { background: $background; margin: 0; padding: 0; }
+    Collapsible { border: none; padding: 0; margin: 0; background: $background; }
+    CollapsibleTitle { color: $c-muted; padding: 0; }
+    CollapsibleTitle:hover { color: $foreground; background: $background; }
+    .tool { color: $c-muted; padding-left: 2; }
+    #home { height: auto; padding: 2 0 1 0; }
+    .hero { height: auto; }
+    #starters { height: auto; margin-top: 1; }
+    #starters Chip { width: auto; border: round $c-line; padding: 0 1; margin-right: 1;
+                      color: $c-muted; }
+    #starters Chip:hover { border: round $accent; color: $foreground; }
+    .stats { height: auto; margin-top: 2; }
+    .panel { height: auto; border: round $c-line; padding: 0 1; margin-top: 1;
+              border-title-color: $c-muted; border-subtitle-color: $c-faint; }
+    .rooms { height: auto; }
+    .room { width: 1fr; height: auto; border: round $c-line; padding: 0 1; margin: 1 1 0 0;
+             border-title-color: $c-muted; border-subtitle-color: $c-faint; }
+    .bignum { height: 3; }
+    .bignum Digits { width: auto; color: $foreground; }
+    .bignum Static { width: auto; padding: 1 0 0 1; color: $c-muted; }
+    Ask, Pick, Keys, PetScreen { align: center middle; background: $background 70%; }
+    .petbox { width: 92; }
+    #pet-left { width: 38; height: auto; }
+    #pet-fx { height: 1; }
+    #pet-info { width: 1fr; height: auto; padding: 1 0 0 2; }
+    #pet-say { height: auto; border: round $c-line; padding: 0 1; margin-top: 1; }
+    #pet-actions { height: 1; margin-top: 1; }
+    #pet-actions Chip { width: auto; margin-right: 2; color: $c-muted; }
+    #pet-actions Chip:hover { color: $foreground; }
+    #homepet { height: auto; }
+    #homepet Chip { width: auto; }
+    .bubble { width: auto; max-width: 64; height: auto; border: round $c-line; padding: 0 1;
+              margin: 1 0 0 2; color: $c-muted; }
+    #petline { height: 1; padding: 0 1; margin-top: 1; }
+    #petline:hover { background: $c-raised; }
+    .modal { width: 76; height: auto; max-height: 85%; border: round $accent 60%;
+              background: $surface; padding: 1 2; }
+    .modal-title { text-style: bold; color: $foreground; margin-bottom: 1; }
+    .keys { width: 100; }
+    .keys Horizontal { height: auto; }
+    .keys Horizontal Static { width: 1fr; }
+    .pick Input, .modal Input { border: round $c-line; background: $background; }
+    .pick OptionList { height: auto; max-height: 20; margin-top: 1; }
+    .muted { color: $c-muted; }
     """
     BINDINGS = [
         Binding("ctrl+c", "ctrl_c", show=False, priority=True),
@@ -264,7 +282,14 @@ class Harness(App):
         self._stash = ""
         self._last = {}                  # key -> time, for double presses
         self._hint, self._hint_until = "", 0.0
+        self._theme_n = 0                # each applied palette registers a fresh Textual theme
+        self.pet = pets.load()
+        self.frame = 0
         self.thread = self.draft()
+
+    def get_theme_variable_defaults(self) -> dict:
+        """ccsm's own CSS colours ($c-line...), from the palette in use."""
+        return textual_theme("defaults").variables
 
     # -- prefs / threads
 
@@ -320,18 +345,19 @@ class Harness(App):
     def compose(self) -> ComposeResult:
         with Horizontal():
             with Vertical(id="side"):
-                yield Chip(Text("✳  ", ACCENT) + Text(spaced("ccsm"), f"bold {TEXT}")
-                           + Text(f"   v{__version__}", FAINT), id="brand",
+                yield Chip(Text("✳  ", C.accent) + Text(spaced("ccsm"), f"bold {C.text}")
+                           + Text(f"   v{__version__}", C.faint), id="brand",
                            action="app.shortcuts")
                 yield Chip(id="workspace", action="app.pick_project")
-                yield Chip(Text("⌕  search threads & commands", MUTED)
-                           + Text("  ctrl+p", FAINT), id="search", action="app.command_palette")
+                yield Chip(Text("⌕  search threads & commands", C.muted)
+                           + Text("  ctrl+p", C.faint), id="search", action="app.command_palette")
                 yield Static(id="threads-title", classes="section")
                 yield OptionList(id="threads")
-                yield Static(Text("AGENTS", MUTED), classes="section")
+                yield Static(Text("AGENTS", C.muted), classes="section")
                 yield OptionList(id="agents")
                 yield Static(id="accounts-title", classes="section")
                 yield OptionList(id="accounts")
+                yield Chip(id="petline", action="app.pet")
             with Vertical(id="main"):
                 with Horizontal(id="header"):
                     yield Static(id="title")
@@ -366,8 +392,7 @@ class Harness(App):
                 yield Static(id="hints")
 
     async def on_mount(self) -> None:
-        self.register_theme(THEME)
-        self.theme = "ccsm"
+        self.apply_theme(self.prefs.get("theme", "ember"), quiet=True, redraw=False)
         self.log_view = self.query_one("#log", VerticalScroll)
         self.log_view.anchor()
         self.composer = self.query_one("#prompt", Composer)
@@ -378,10 +403,19 @@ class Harness(App):
             self.refresh_limits(quiet=True)
 
     def tick(self) -> None:
+        try:
+            self._tick()
+        except NoMatches:       # the timer can fire once more while the app shuts down
+            pass
+
+    def _tick(self) -> None:
         if self.running:
             self.refresh_threads(cached=True)
             self.refresh_bars()
         self.refresh_hints()
+        self.frame += 1
+        for home in self.query("#homepet-sprite"):     # the pet on the home view bobs
+            home.update(self.pet_small())
 
     # -- sidebar
 
@@ -391,14 +425,14 @@ class Harness(App):
         working = [t for t in threads if t.id in self.running]
         rest = [t for t in threads if t.id not in self.running]
         self.order = [t.id for t in working + rest]
-        title = Text("THREADS", MUTED)
+        title = Text("THREADS", C.muted)
         count = f"{len(working)} working · {len(threads)}" if working else str(len(threads))
         self.query_one("#threads-title", Static).update(
-            title + Text(count.rjust(35 - len(title)), FAINT))
+            title + Text(count.rjust(35 - len(title)), C.faint))
         options = []
         if not self.thread.turns:
-            options.append(Option(Text("+ ", ACCENT) + Text("New thread", f"bold {TEXT}")
-                                  + Text("ctrl+n".rjust(22), FAINT), id=self.thread.id))
+            options.append(Option(Text("+ ", C.accent) + Text("New thread", f"bold {C.text}")
+                                  + Text("ctrl+n".rjust(22), C.faint), id=self.thread.id))
         options += [Option(self._thread_label(t), id=t.id) for t in working + rest]
         box.clear_options()
         box.add_options(options)
@@ -411,17 +445,17 @@ class Harness(App):
         g, colour = glyph(t.agent)
         title = ("◆ " if t.pinned else "") + " ".join(t.title.split())
         title = title if len(title) <= 24 else title[:23] + "…"
-        text = Text(f"{g} ", colour) + Text(f"{title:<25}", f"bold {TEXT}" if current else TEXT)
+        text = Text(f"{g} ", colour) + Text(f"{title:<25}", f"bold {C.text}" if current else C.text)
         if t.id in self.running and t.turns:
             queued = len(self.queues.get(t.id, []))
             right = f"● {elapsed(t.turns[-1].started)}" + (f" +{queued}" if queued else "")
-            text += Text(right.rjust(9), ACCENT)
+            text += Text(right.rjust(9), C.accent)
         else:
             last = t.turns[-1].status if t.turns else ""
             mark = {"error": "✕ ", "stopped": "■ ", "reverted": "↺ "}.get(last, "")
-            text += Text((mark + age(t.updated)).rjust(9), ERR if last == "error" else MUTED)
+            text += Text((mark + age(t.updated)).rjust(9), C.err if last == "error" else C.muted)
         if t.workspace:
-            text += Text(f"\n  ⎇ {t.branch}", FAINT)
+            text += Text(f"\n  ⎇ {t.branch}", C.faint)
         return text
 
     def refresh_agents(self) -> None:
@@ -431,15 +465,15 @@ class Harness(App):
         for a in self.agents:
             g, colour = glyph(a.id)
             mine = a.id == self.thread.agent
-            label = Text(f"{g} ", colour) + Text(f"{a.name:<18}", f"bold {TEXT}" if mine else
-                                                 TEXT if self.installed[a.id] else FAINT)
+            label = Text(f"{g} ", colour) + Text(f"{a.name:<18}", f"bold {C.text}" if mine else
+                                                 C.text if self.installed[a.id] else C.faint)
             state = ("this thread" if mine else "ready" if a.chat else "launch only") \
                 if self.installed[a.id] else "not installed"
             if series.get(a.id) and self.installed[a.id]:
                 label += Text(" ") + sparkline(series[a.id], 12, glyph(a.id)[1]) + Text("   ")
-                label += Text("●" if mine else " ", ACCENT)
+                label += Text("●" if mine else " ", C.accent)
             else:
-                label += Text(state.rjust(16), ACCENT if mine else FAINT)
+                label += Text(state.rjust(16), C.accent if mine else C.faint)
             box.add_option(Option(label, id=a.id, disabled=not self.installed[a.id]))
         index = next((i for i, a in enumerate(self.agents) if a.id == self.thread.agent), None)
         if index is not None:
@@ -456,22 +490,22 @@ class Harness(App):
 
     def _account_label(self, p, live, windows, bound=None) -> Text:
         active = live is not None and live.id == p.id
-        text = Text("● " if active else "○ ", OK if active else FAINT)
-        text += Text(p.name, f"bold {TEXT}" if active else TEXT)
+        text = Text("● " if active else "○ ", C.ok if active else C.faint)
+        text += Text(p.name, f"bold {C.text}" if active else C.text)
         if p.plan:
-            text += Text(f" {p.plan}", MUTED)
+            text += Text(f" {p.plan}", C.muted)
         if active:
-            text += Text("  ") + chip("live", BG, OK)
+            text += Text("  ") + chip("live", C.bg, C.ok)
         if bound is not None and bound.id == p.id:
-            text += Text("  ") + chip("this thread", BG, ACCENT)
-        text += Text(f"\n  {mask_email(p.email)}", FAINT)
+            text += Text("  ") + chip("this thread", C.bg, C.accent)
+        text += Text(f"\n  {mask_email(p.email)}", C.faint)
         for w in windows:
             reset = w.get("resets_at") and w["resets_at"] <= time.time()
             left = 100.0 if reset else max(0.0, 100.0 - w["used"])
-            text += Text(f"\n  {w['label']:<5}", MUTED) + meter(left, 14)
-            text += Text(" reset", OK) if reset else Text(f" {left:3.0f}%", TEXT)
+            text += Text(f"\n  {w['label']:<5}", C.muted) + meter(left, 14)
+            text += Text(" reset", C.ok) if reset else Text(f" {left:3.0f}%", C.text)
             if w.get("resets_at") and not reset:
-                text += Text(f" ↻{clock(w['resets_at'])}", FAINT)
+                text += Text(f" ↻{clock(w['resets_at'])}", C.faint)
         return text
 
     def refresh_accounts(self) -> None:
@@ -479,15 +513,15 @@ class Harness(App):
         box.clear_options()
         a, acc = self.agent, self.accounts
         self.query_one("#accounts-title", Static).update(
-            Text("ACCOUNTS", MUTED) + Text(f" · {a.name}", FAINT))
+            Text("ACCOUNTS", C.muted) + Text(f" · {a.name}", C.faint))
         if not self.installed[a.id]:
-            box.add_option(Option(Text(f"{a.name} is not installed", MUTED), disabled=True))
+            box.add_option(Option(Text(f"{a.name} is not installed", C.muted), disabled=True))
         elif a.accounts_cmd:
             box.add_option(Option(Text(f"{a.name} keeps its own accounts -\nctrl+p → "
-                                       f"'{a.name}: switch account'", MUTED), disabled=True))
+                                       f"'{a.name}: switch account'", C.muted), disabled=True))
         elif acc is None:
             box.add_option(Option(Text("add auth_files for this agent in\nagents.json to "
-                                       "manage its accounts", MUTED), disabled=True))
+                                       "manage its accounts", C.muted), disabled=True))
         else:
             live = acc.live_owner()
             bound, _ = bound_profile(acc, self.thread, a.id)
@@ -496,11 +530,11 @@ class Harness(App):
                                       id=p.id))
             if acc.live_present() and live is None:
                 box.add_option(Option(Text("⚠ signed in as an account ccsm doesn't\n"
-                                           "  hold - /adopt <name> keeps it", WARN),
+                                           "  hold - /adopt <name> keeps it", C.warn),
                                       disabled=True))
             elif not acc.profiles.profiles:
                 box.add_option(Option(Text("/adopt <name> keeps the signed-in account\n"
-                                           "/add <name> signs in another", MUTED),
+                                           "/add <name> signs in another", C.muted),
                                       disabled=True))
 
     def refresh_bars(self) -> None:
@@ -508,41 +542,42 @@ class Harness(App):
         g, colour = glyph(a.id)
         where = f"⎇ {t.branch} (worktree)" if t.workspace else \
             (f"⎇ {t.branch}" if t.branch else "no git")
-        title = Text(t.title if t.turns else "New thread", f"bold {TEXT}") + "\n"
-        sub = Text(f"{g} {a.name}", colour) + Text(f" · {t.model or 'default model'}", MUTED)
+        title = Text(t.title if t.turns else "New thread", f"bold {C.text}") + "\n"
+        sub = Text(f"{g} {a.name}", colour) + Text(f" · {t.model or self.default_label(a)}",
+                                                   C.muted)
         if t.turns:
-            sub += Text(f" · {len(t.turns)} turn{'s' if len(t.turns) > 1 else ''}", MUTED)
+            sub += Text(f" · {len(t.turns)} turn{'s' if len(t.turns) > 1 else ''}", C.muted)
         tokens, ctx = t.tokens(), t.context()
         if tokens:
-            sub += Text(f" · {si(tokens)} tokens", MUTED)
+            sub += Text(f" · {si(tokens)} tokens", C.muted)
         if ctx:
-            sub += Text(f" · context {si(ctx)}", MUTED)
-        sub += Text(f" · {where}", FAINT)
+            sub += Text(f" · context {si(ctx)}", C.muted)
+        sub += Text(f" · {where}", C.faint)
         self.query_one("#title", Static).update(title + sub)
 
         running = t.id in self.running and t.turns
         queued = len(self.queues.get(t.id, []))
         state = Text()
         if running:
-            state = Text(f"● working {elapsed(t.turns[-1].started)}", ACCENT)
+            state = Text(f"● working {elapsed(t.turns[-1].started)}", C.accent)
             if queued:
-                state += Text(f" · {queued} queued", WARN)
+                state += Text(f" · {queued} queued", C.warn)
         self.query_one("#status", Static).update(state)
         self.query_one("#c-state", Static).update(
-            Text(f"  {queued} queued", WARN) if queued else Text(""))
+            Text(f"  {queued} queued", C.warn) if queued else Text(""))
         for scope in ("chat", "turn", "uncommitted"):
             self.query_one(f"#tab-{scope}").set_class(
                 (self.diff_scope or "chat") == scope, "on")
 
-        self.query_one("#c-agent", Chip).update(Text(f"{g} ", colour) + Text(a.name, TEXT)
-                                                + Text(" ▾", FAINT))
-        self.query_one("#c-model", Chip).update(Text(t.model or "default model")
-                                                + Text(" ▾", FAINT))
+        self.query_one("#c-agent", Chip).update(Text(f"{g} ", colour) + Text(a.name, C.text)
+                                                + Text(" ▾", C.faint))
+        self.query_one("#c-model", Chip).update(Text(t.model or self.default_label(a))
+                                                + Text(" ▾", C.faint))
         acc = self.accounts if self.installed[a.id] else None
         bound, why = bound_profile(acc, t, a.id)
         live = acc.live_owner() if acc else None
-        who = Text(f"as {bound.name}", OK) + Text(f" · {why}", FAINT) if bound else \
-            Text(f"as {live.name}", MUTED) if live else Text("")
+        who = Text(f"as {bound.name}", C.ok) + Text(f" · {why}", C.faint) if bound else \
+            Text(f"as {live.name}", C.muted) if live else Text("")
         self.query_one("#c-account", Chip).update(who)
         for m in ag.MODES:
             seg = self.query_one(f"#m-{m}")
@@ -552,9 +587,9 @@ class Harness(App):
         send.update(" ■ " if running else " ↑ ")
         send.set_class(bool(running), "stop")
         self.query_one("#workspace", Chip).update(
-            Text("▣ ", ACCENT) + Text(os.path.basename(self.project) or self.project,
-                                      f"bold {TEXT}")
-            + Text(f"  {where}", FAINT) + Text("  ⇅", MUTED))
+            Text("▣ ", C.accent) + Text(os.path.basename(self.project) or self.project,
+                                      f"bold {C.text}")
+            + Text(f"  {where}", C.faint) + Text("  ⇅", C.muted))
         self.refresh_hints()
 
     def hint(self, message: str, seconds: float = 2.5) -> None:
@@ -563,7 +598,7 @@ class Harness(App):
 
     def refresh_hints(self) -> None:
         if self._hint and time.time() < self._hint_until:
-            self.query_one("#hints", Static).update(Text(self._hint, WARN))
+            self.query_one("#hints", Static).update(Text(self._hint, C.warn))
             return
         if self.menu_open():
             keys = [("↑↓", "choose"), ("tab", "complete"), ("enter", "run"), ("esc", "close")]
@@ -578,10 +613,22 @@ class Harness(App):
                     ("?", "shortcuts")]
         text = Text()
         for key, what in keys:
-            text += Text(key, MUTED) + Text(f" {what}  ", FAINT)
+            text += Text(key, C.muted) + Text(f" {what}  ", C.faint)
         self.query_one("#hints", Static).update(text)
 
+    def refresh_pet(self) -> None:
+        line = self.query_one("#petline", Chip)
+        if self.pet is None:
+            line.update(Text("✦ ", C.accent) + Text("hatch a pet from your history", C.faint)
+                        + Text("  ctrl+x z", C.faint))
+            return
+        pets.tick(self.pet)
+        m = pets.mood(self.pet)
+        line.update(Text(f"{pets.FACES[m]} ", C.accent) + Text(self.pet["name"], f"bold {C.text}")
+                    + Text(f" · lv {pets.level(self.pet['xp'])} · {m}", C.muted))
+
     def refresh_side(self) -> None:
+        self.refresh_pet()
         self.refresh_threads()
         self.refresh_agents()
         self.refresh_accounts()
@@ -619,16 +666,25 @@ class Harness(App):
         acc = self.accounts if self.installed[a.id] else None
         bound, _ = bound_profile(acc, t, a.id)
         live = bound or (acc.live_owner() if acc else None)
-        line = Text(os.path.basename(self.project), MUTED)
+        line = Text(os.path.basename(self.project), C.muted)
         if t.branch:
-            line += Text(f" · ⎇ {t.branch}", FAINT)
-        line += Text(" · ", FAINT) + Text(f"{g} {a.name}", colour)
+            line += Text(f" · ⎇ {t.branch}", C.faint)
+        line += Text(" · ", C.faint) + Text(f"{g} {a.name}", colour)
         if live:
-            line += Text(f" as {live.name}", MUTED)
-        line += Text(f" · {MODE_SHORT[t.mode]}", MUTED)
+            line += Text(f" as {live.name}", C.muted)
+        line += Text(f" · {MODE_SHORT[t.mode]}", C.muted)
+        if self.pet:
+            pets.tick(self.pet)
+            say = pets.lines(self.pet, self.pet_history(), self.agent_names())
+            hero = Horizontal(Chip(self.pet_small(), id="homepet-sprite", action="app.pet"),
+                              Static(Text(f"{self.pet['name']}: ", f"bold {C.accent}")
+                                     + Text(say[self.frame % len(say)], C.muted),
+                                     classes="bubble"), id="homepet")
+        else:
+            hero = Static(Text("✳", f"bold {C.accent}"), classes="hero")
         home = Vertical(
-            Static(Text("✳", f"bold {ACCENT}"), classes="hero"),
-            Static(Text("\nWhat are we building?", f"bold {TEXT}"), classes="hero"),
+            hero,
+            Static(Text("\nWhat are we building?", f"bold {C.text}"), classes="hero"),
             Static(line, classes="hero"),
             Horizontal(*[Chip(label, action=f"app.starter({i})")
                          for i, (label, _) in enumerate(STARTERS)], id="starters"),
@@ -664,18 +720,18 @@ class Harness(App):
 
         names = {a.id: a.name for a in self.agents}
         ranked = sorted(series, key=lambda k: -sum(series[k]))
-        colours = {k: RAMP[i % len(RAMP)] for i, k in enumerate(ranked)}
+        colours = {k: C.ramp[i % len(C.ramp)] for i, k in enumerate(ranked)}
         if tokens:
             legend = Text()
             for k in ranked:
-                legend += Text("[ ", FAINT) + Text("■ ", colours[k]) + \
-                    Text(f"{names.get(k, k)}  {si(sum(series[k]))}", MUTED) + Text(" ]  ", FAINT)
+                legend += Text("[ ", C.faint) + Text("■ ", colours[k]) + \
+                    Text(f"{names.get(k, k)}  {si(sum(series[k]))}", C.muted) + Text(" ]  ", C.faint)
             axis = "".join(f"{label:<12}" for label in ("-24h", "-18h", "-12h", "-6h"))
             parts = [Static(legend), Static(chart({k: series[k] for k in ranked}, colours)),
-                     Static(Text(axis + "now", FAINT))]
+                     Static(Text(axis + "now", C.faint))]
         else:
             parts = [Static(Text("No turns in the last 24 hours yet - the chart fills in as "
-                                 "agents work.", MUTED))]
+                                 "agents work.", C.muted))]
         breakdown = Vertical(*parts, classes="panel")
         breakdown.border_title = "BREAKDOWN · tokens per hour · last 24h"
         if tokens:
@@ -690,12 +746,12 @@ class Harness(App):
             live = acc.live_owner()
             windows = acc.windows(live) if live else []
             left = room(windows)
-            head = chip(live.name if live else "no account", TEXT, RAISED)
+            head = chip(live.name if live else "no account", C.text, C.raised)
             if live and live.plan:
-                head += Text(" ") + chip(live.plan, MUTED, RAISED)
+                head += Text(" ") + chip(live.plan, C.muted, C.raised)
             kids = [Static(head)]
             if left is None:
-                kids.append(Static(Text("\nno reading yet\n", MUTED)))
+                kids.append(Static(Text("\nno reading yet\n", C.muted)))
             else:
                 kids.append(Horizontal(Digits(f"{left:.0f}"), Static("% left"),
                                        classes="bignum"))
@@ -704,7 +760,7 @@ class Harness(App):
                 for w in windows:
                     w_left = room([w])
                     lines.append(line_gauge(w_left / 100, 26, f"{w['label']:<5}", level(w_left))
-                                 + Text(f" {w_left:3.0f}%", TEXT))
+                                 + Text(f" {w_left:3.0f}%", C.text))
                 kids.append(Static(Text("\n").join(lines)))
             card = Vertical(*kids, classes="room")
             card.border_title = f"{glyph(agent.id)[0]} {agent.name}"
@@ -745,16 +801,16 @@ class Harness(App):
         head = Text(f"{g} ", colour) + Text(agent.name if agent else turn.agent,
                                             f"bold {colour}")
         if turn.model:
-            head += Text(f" · {turn.model}", MUTED)
-        head += Text(f" · {MODE_SHORT.get(turn.mode, turn.mode)}", FAINT)
+            head += Text(f" · {turn.model}", C.muted)
+        head += Text(f" · {MODE_SHORT.get(turn.mode, turn.mode)}", C.faint)
         await self.log_view.mount(Static(Text(turn.prompt), classes="user"),
                                   Static(head, classes="who"))
 
     async def show_turn_foot(self, turn) -> None:
         self.md = self.group = None
-        icon = {"done": ("✓", OK), "error": ("✕", ERR), "stopped": ("■", WARN),
-                "reverted": ("↺", MUTED)}.get(turn.status, ("·", MUTED))
-        parts = []
+        icon = {"done": ("✓", C.ok), "error": ("✕", C.err), "stopped": ("■", C.warn),
+                "reverted": ("↺", C.muted)}.get(turn.status, ("·", C.muted))
+        parts = [v for k, v in turn.events if k == "model"][-1:]     # what it really ran on
         if turn.ended:
             parts.append(f"{turn.ended - turn.started:.1f}s")
         tokens = sum(int(v) for k, v in turn.events if k == "usage")
@@ -764,7 +820,7 @@ class Harness(App):
         if turn.status in ("stopped", "reverted", "error"):
             parts.append(turn.status)
         await self.log_view.mount(Static(Text(f"{icon[0]} ", icon[1])
-                                         + Text(" · ".join(parts), MUTED), classes="footer"))
+                                         + Text(" · ".join(parts), C.muted), classes="footer"))
 
     async def show(self, kind: str, value) -> None:
         if kind == "text":
@@ -837,7 +893,7 @@ class Harness(App):
             names += [(alias, False, f"→ /{to}") for alias, to in ALIASES.items()
                       if alias.startswith(word) and word]
             names.sort(key=lambda s: s[0] != word)
-            options = [(f"/{n}", needs, Text(f"/{n:<11}", f"bold {TEXT}") + Text(what, MUTED))
+            options = [(f"/{n}", needs, Text(f"/{n:<11}", f"bold {C.text}") + Text(what, C.muted))
                        for n, needs, what in names]
             self.menu_kind = "slash"
         else:
@@ -850,7 +906,7 @@ class Harness(App):
                 hits = [p for p in paths if needle in p.lower()]
                 hits.sort(key=lambda p: (not os.path.basename(p).lower().startswith(needle),
                                          len(p)))
-                options = [(f"@{p}", False, Text(f"@{p}", TEXT)) for p in hits[:40]]
+                options = [(f"@{p}", False, Text(f"@{p}", C.text)) for p in hits[:40]]
                 self.menu_kind = "file"
                 self.menu_span = (row, col - len(m.group(1)) - 1, col)
         menu = self.query_one("#menu", OptionList)
@@ -999,6 +1055,15 @@ class Harness(App):
             if hasattr(acc, "record"):
                 acc.record(value, (self.homes.get(thread.id) or {}).get("CLAUDE_CONFIG_DIR"))
             return
+        if kind == "model":
+            turn.add(kind, value)
+            if turn.model is None:          # what "default" really is, as the agent said
+                seen = self.prefs.setdefault("models", {})
+                if seen.get(thread.agent) != value:
+                    seen[thread.agent] = value
+                    self._save_prefs()
+                    self.refresh_bars()
+            return
         if kind == "done":
             return
         if kind == "error":
@@ -1014,6 +1079,12 @@ class Harness(App):
         thread.updated = turn.ended
         self.running.pop(thread.id, None)
         self.save(thread)
+        if self.pet is not None:
+            tokens = sum(int(v) for k, v in turn.events if k == "usage")
+            grew = pets.on_turn(self.pet, turn.status, tokens)
+            pets.save(self.pet)
+            if grew:
+                self.notify(grew, title="✦")
         if thread is self.thread:
             await self.show_turn_foot(turn)
             if self.diff_scope:
@@ -1177,19 +1248,13 @@ class Harness(App):
                          lambda key: key and setattr(self.composer, "value", prompts[int(key)]))
 
     def action_editor(self) -> None:
-        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or \
-            ("notepad" if os.name == "nt" else "vi")
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False,
                                          encoding="utf-8") as handle:
             handle.write(self.composer.text)
             path = handle.name
         try:
-            with self.suspend():
-                subprocess.call(f'{editor} "{path}"', shell=True)
-            self.composer.value = Path(path).read_text("utf-8").rstrip("\n")
-        except SuspendNotSupported:
-            self.notify(f"this terminal can't hand over - edit {path} yourself",
-                        severity="error")
+            if self.edit_file(path):
+                self.composer.value = Path(path).read_text("utf-8").rstrip("\n")
         except OSError as exc:
             self.notify(str(exc), severity="error")
         finally:
@@ -1250,6 +1315,21 @@ class Harness(App):
                 self.notify("modes: ask, edit, full, plan", severity="warning")
         elif cmd == "commit":
             self.git_job("commit", arg or self.thread.title)
+        elif cmd == "theme":
+            sub, _, rest = arg.partition(" ")
+            if not arg:
+                self.action_themes()
+            elif sub == "new":
+                self.theme_new(rest.strip())
+            elif sub == "set":
+                key, _, value = rest.strip().partition(" ")
+                self.theme_set(key, value.strip())
+            elif sub == "edit":
+                self.theme_edit()
+            else:
+                self.apply_theme(arg)
+        elif cmd == "pet":
+            self.action_pet()
         elif cmd == "rename-account":
             old, _, new = arg.partition(" ")
             target = acc.profiles.get(old) if acc and old else None
@@ -1339,17 +1419,17 @@ class Harness(App):
         rules = load_rules()
         t, acc = self.thread, self.accounts
         p, why = bound_profile(acc, t, t.agent)
-        now = Text(f"This thread runs {self.agent.name} as ", MUTED) + \
-            (Text(p.name, f"bold {OK}") + Text(f" ({why})", MUTED) if p else
-             Text("the live account", TEXT))
+        now = Text(f"This thread runs {self.agent.name} as ", C.muted) + \
+            (Text(p.name, f"bold {C.ok}") + Text(f" ({why})", C.muted) if p else
+             Text("the live account", C.text))
         if not rules:
             return Group(now, Text(f"No rules yet - /rule <name> adds one for this project "
-                                   f"and agent, or edit {rules_path()}", FAINT))
+                                   f"and agent, or edit {rules_path()}", C.faint))
         rows = [[str(i), r.get("project") or "*", r.get("agent") or "*", r["account"]]
                 for i, r in enumerate(rules, 1)]
         return Group(now, Text(""), table(["#", "project", "agent", "account"], rows,
                                           "RULES · first match wins"),
-                     Text(str(rules_path()), FAINT))
+                     Text(str(rules_path()), C.faint))
 
     async def show_rules(self) -> None:
         await self.say(self.rules_table())
@@ -1358,6 +1438,136 @@ class Harness(App):
         self.md = self.group = None
         await self.log_view.mount(*self.overview())
         await self.say(self.rules_table())
+
+    # -- themes
+
+    def apply_theme(self, name: str, quiet: bool = False, preview: bool = False,
+                    redraw: bool = True) -> bool:
+        try:
+            values = theme_values(name)
+        except ValueError as exc:
+            if not quiet:
+                self.notify(str(exc), severity="error")
+            elif name != "ember":                 # the saved theme was deleted or broken
+                return self.apply_theme("ember", quiet=True, redraw=redraw)
+            return False
+        C.use(name, values)
+        self._theme_n += 1
+        self.register_theme(textual_theme(f"ccsm-{self._theme_n}"))
+        self.theme = f"ccsm-{self._theme_n}"
+        if not preview:
+            self.prefs["theme"] = name
+            self._save_prefs()
+        if redraw:
+            self.refresh_side()
+            if not preview:
+                self.run_worker(self.show_thread(self.thread))
+        return True
+
+    def action_themes(self) -> None:
+        mine = custom_themes()
+        items = []
+        for name in list(THEMES) + [n for n in mine if n not in THEMES]:
+            try:
+                values = theme_values(name)
+            except ValueError:
+                continue
+            tags = ("custom " if name in mine else "") + ("" if values.get("dark", True)
+                                                          else "light")
+            items.append((name, Text(f"{name:<14}", f"bold {C.text}") + swatch(values)
+                          + Text(f"  {tags}", C.faint)))
+        before = C.name
+        self.push_screen(
+            Pick("Theme · ↑↓ previews · enter keeps · esc goes back", items, start=before,
+                 preview=lambda name: self.apply_theme(name, quiet=True, preview=True)),
+            lambda name: self.apply_theme(name or before, quiet=not name))
+
+    def theme_new(self, name: str) -> None:
+        if not re.fullmatch(r"[\w-]{1,30}", name or "") or name in THEMES:
+            self.notify("/theme new <name> - letters, digits, - and _, not a built-in name",
+                        severity="warning")
+            return
+        base = C.name if C.name in THEMES else "ember"
+        path = save_theme(name, C.values(), base)
+        self.apply_theme(name)
+        self.notify(f"saved {path} - /theme set accent #ff4fa3, or /theme edit", timeout=8)
+
+    def theme_set(self, key: str, value: str) -> None:
+        if key not in KEYS or not value:
+            self.notify(f"/theme set <key> <colour> - keys: {', '.join(KEYS)}",
+                        severity="warning")
+            return
+        name = C.name if C.name in custom_themes() else f"{C.name}-custom"
+        base = C.name if C.name in THEMES else "ember"
+        values = C.values()
+        try:
+            values[key] = [parse_colour(v, key) for v in re.split(r"[\s,]+", value)] \
+                if key == "ramp" else parse_colour(value, key)
+            if key == "ramp" and len(values[key]) != 5:
+                raise ValueError("ramp needs five colours, dark to light")
+        except ValueError as exc:
+            self.notify(str(exc), severity="error")
+            return
+        save_theme(name, values, base)
+        if self.apply_theme(name):
+            self.hint(f"{key} → {value} in theme '{name}'")
+
+    def theme_edit(self) -> None:
+        if C.name not in custom_themes():
+            self.notify("built-in themes stay as they are - /theme new <name> makes one to edit",
+                        severity="warning")
+            return
+        self.edit_file(themes_dir() / f"{C.name}.json")
+        self.apply_theme(C.name)
+
+    def edit_file(self, path) -> bool:
+        """Hand the terminal to $VISUAL / $EDITOR on `path`; False if it can't."""
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or \
+            ("notepad" if os.name == "nt" else "vi")
+        try:
+            with self.suspend():
+                subprocess.call(f'{editor} "{path}"', shell=True)
+        except SuspendNotSupported:
+            self.notify(f"this terminal can't hand over - edit {path} yourself",
+                        severity="error")
+            return False
+        return True
+
+    # -- the pet
+
+    def real_model(self, agent) -> str | None:
+        """The model a default turn of `agent` runs: as last reported, else its settings."""
+        return (self.prefs.get("models") or {}).get(agent.id) or ag.default_model(agent)
+
+    def default_label(self, agent) -> str:
+        real = self.real_model(agent)
+        return f"{real} · default" if real else "default model"
+
+    def agent_names(self) -> dict:
+        return {a.id: a.name for a in self.agents}
+
+    def pet_history(self) -> dict:
+        every = {t.id: t for t in self.store.list(None) + self.store.list(None, archived=True)}
+        every.update(self.live)
+        if self.thread.turns:
+            every[self.thread.id] = self.thread
+        return pets.history(list(every.values()))
+
+    def pet_small(self) -> Text:
+        bob = self.frame % 2
+        art = pets.small(pets.pixels(self.pet, blink=self.frame % 7 == 0))
+        return Text("\n" * bob) + art + Text("\n" * (1 - bob))
+
+    def action_pet(self) -> None:
+        if self.modal():
+            return
+        h = self.pet_history()
+        hatching = self.pet is None
+        if hatching:
+            self.pet = pets.hatch(h)
+            pets.save(self.pet)
+        self.push_screen(pets.PetScreen(self.pet, h, self.agent_names(), hatching=hatching),
+                         lambda _: self.refresh_side())
 
     # -- thread actions
 
@@ -1426,7 +1636,8 @@ class Harness(App):
     @work(thread=True, exclusive=True, group="models")
     def action_pick_model(self) -> None:
         agent = self.agent
-        items = [("default", "default model")] + [(m, m) for m in ag.list_models(agent)]
+        items = [("default", self.default_label(agent))] + \
+            [(m, m) for m in ag.list_models(agent)]
         self.call_from_thread(self.push_screen,
                               Pick(f"{agent.name} model", items, free_text=True),
                               lambda choice: choice and self.set_model(choice))
@@ -1500,11 +1711,11 @@ class Harness(App):
         except gitops.GitError as exc:
             text, title = "", f"no diff - {exc}"
         files, added, removed = gitops.stat(text)
-        head = Text(title, f"bold {TEXT}") + \
-            (Text(f"  {files} file{'s' if files != 1 else ''} ", MUTED) +
-             Text(f"+{added}", OK) + Text(f" −{removed}", ERR) if text else
-             Text("  nothing changed", MUTED))
-        body = Syntax(text, "diff", theme="ansi_dark", background_color="default",
+        head = Text(title, f"bold {C.text}") + \
+            (Text(f"  {files} file{'s' if files != 1 else ''} ", C.muted) +
+             Text(f"+{added}", C.ok) + Text(f" −{removed}", C.err) if text else
+             Text("  nothing changed", C.muted))
+        body = Syntax(text, "diff", theme="ansi_dark" if C.dark else "ansi_light", background_color="default",
                       word_wrap=False) if text else Text("")
         self.call_from_thread(self._show_diff, head, body, text)
 
@@ -1742,7 +1953,7 @@ class Harness(App):
                 name = ("● " if live and live.id == p.id else "") + p.name
                 windows = acc.windows(p)
                 if not windows:
-                    rows.append([agent.name, name, "-", Text("no reading yet", FAINT), "", ""])
+                    rows.append([agent.name, name, "-", Text("no reading yet", C.faint), "", ""])
                 for w in windows:
                     left = room([w])
                     rows.append([agent.name, name, w["label"], line_gauge(left / 100, 16,
@@ -1751,10 +1962,10 @@ class Harness(App):
                                  clock(w["resets_at"]) if w.get("resets_at") else ""])
         if not rows:
             return Text("No accounts enrolled yet - /adopt <name> keeps the signed-in one.",
-                        MUTED)
+                        C.muted)
         return Group(table(["agent", "account", "window", "", "left", "resets"], rows,
                            "USAGE LIMITS"),
-                     Text("ctrl+x R redeems the account with the most left", FAINT))
+                     Text("ctrl+x R redeems the account with the most left", C.faint))
 
     def action_limits(self) -> None:
         self.hint("reading every account's limits…")
@@ -1795,7 +2006,12 @@ class Harness(App):
     # -- command palette
 
     def get_system_commands(self, screen):
-        yield from super().get_system_commands(screen)
+        yield from (c for c in super().get_system_commands(screen) if c.title != "Theme")
+        yield SystemCommand("Themes…", "ctrl+x t - live preview", self.action_themes)
+        yield SystemCommand("Theme: new custom theme", "a copy of this one to change",
+                            partial(self.ask_name, "Name for the new theme", self.theme_new))
+        yield SystemCommand("Pet", "ctrl+x z - hatched from your chat history",
+                            self.action_pet)
         a, acc, t = self.agent, self.accounts, self.thread
         for other in self.threads():
             if other.id != t.id:
