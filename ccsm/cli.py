@@ -14,9 +14,11 @@ from .launcher import launch, preflight
 from .profiles import ProfileStore, ccsm_home, mask_email, runtime_dir
 from .switcher import SwitchError, adopt, switch
 
-USAGE = f"""ccsm {__version__} - Claude Code Session Manager
+USAGE = f"""ccsm {__version__} - one harness for every terminal coding agent
 
-  ccsm                       open the profile manager
+  ccsm                       open the harness: chat with Claude Code, Codex, opencode,
+                             Gemini, Grok... and manage every agent's accounts
+  ccsm classic               the original Claude-only profile manager
   ccsm list                  print profiles and their authentication state
   ccsm switch <name>         make <name> the active account - takes effect on the
                              next model request, in the session already running
@@ -171,12 +173,24 @@ def cmd_uninstall(args: list[str]) -> int:
     return 0
 
 
+def harness() -> int:
+    try:
+        from . import app
+    except ImportError as exc:      # Textual missing: the classic manager still works
+        print(f"ccsm: the harness needs Textual ({exc}) - `pip install textual`. "
+              f"Opening the classic manager.", file=sys.stderr)
+        return tui.run()
+    return app.run()
+
+
 def main(argv: list[str] | None = None) -> int:
     tui.setup_terminal()
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
-        return tui.run()
+        return harness()
     head, rest = args[0], args[1:]
+    if head == "classic":
+        return tui.run()
     if head in ("-v", "--version"):
         print(f"ccsm {__version__}")
         return 0

@@ -16,7 +16,7 @@ credentials. A redacted key listing is enough.
 Earlier drafts of the README claimed ccsm "never handles your tokens". That was false and
 has been corrected. Accurately:
 
-**ccsm locally stores and atomically publishes Claude Code credential files.** It never
+**ccsm locally stores and atomically publishes the credential files of Claude Code and of the other agents it manages.** It never
 transmits credentials, exposes token values through the UI, logs token values, or puts
 them in command-line arguments or environment variables.
 
@@ -29,8 +29,18 @@ them in command-line arguments or environment variables.
 | `<runtime>/.credentials.json.lock` | **reads only** — Claude Code's own refresh lock |
 | `<ccsm home>/enroll/<profile>/.credentials.json` | writes a stored credential for one `/usage` read, then deletes it — see below |
 | `<ccsm home>/limits.json` | writes — percentages and reset times per `accountUuid`, no token material |
+| `<ccsm home>/agents/<agent>/store/<profile>.json` | writes — another agent's auth files for one account (Codex, Gemini, Grok, Freebuff), mode `0600` |
+| that agent's auth files (`~/.codex/auth.json`, `~/.gemini/oauth_creds.json`…) | reads and atomically replaces on a switch; a `.ccsm-backup` copy is written once, before the first change |
+| `<ccsm home>/agents/codex/enroll/<name>/` | a scratch `CODEX_HOME` for one `codex login`; deleted as soon as the sign-in is stored |
+| `~/.codex/sessions/**/*.jsonl` | **reads only** — the session header's account id and Codex's rate-limit reading |
 
 `<ccsm home>` is `%APPDATA%\ccsm` (Windows) or `$XDG_CONFIG_HOME/ccsm` (Linux/WSL).
+
+**Chatting through the harness.** Each message starts the agent's own CLI. ccsm writes
+your prompt to its stdin and reads its output. The agent, not ccsm, talks to its provider
+with its own credential. ccsm never puts the prompt or a token on a command line. The only
+values it adds to argv are fixed flags and a session id, and that id must match
+`[A-Za-z0-9_.:-]`.
 
 **Reading limits.** When the manager opens, and on `R`, it runs `claude -p /usage` once per
 account. Claude Code, not ccsm, sends that account's credential to Anthropic, exactly as

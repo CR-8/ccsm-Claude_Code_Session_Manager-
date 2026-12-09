@@ -1,7 +1,8 @@
-"""CCSM - Claude Code Session Manager.
+"""ccsm - one terminal harness for every coding agent, and all of their accounts.
 
-Local-first manager for up to five independently authenticated Claude Code
-profiles, isolated with the supported CLAUDE_CONFIG_DIR mechanism.
+Chat with Claude Code, Codex, opencode, Gemini CLI and Grok from one UI (app.py), keep
+several accounts per agent (accounts.py), and switch the running Claude Code session's
+account without a restart (switcher.py).
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

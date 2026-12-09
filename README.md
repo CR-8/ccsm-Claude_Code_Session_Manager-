@@ -2,22 +2,107 @@
 
 # ccsm
 
-**Switch which Claude subscription account a running Claude Code session uses.**
+**One terminal harness for every coding agent, and all of their accounts.**
 
-Same process. Same conversation. No `/login`, no `/logout`, no restart.
+Chat with Claude Code, Codex, opencode, Gemini CLI or Grok from one UI. Keep several accounts
+per agent, see how much of each usage window is left, and redeem a reset with one key.
 
 [![tests](https://github.com/REPLACE-ME/ccsm/actions/workflows/tests.yml/badge.svg)](https://github.com/REPLACE-ME/ccsm/actions/workflows/tests.yml)
 [![license](https://img.shields.io/badge/license-MIT-0B6E5F)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.9%2B-0B6E5F)](pyproject.toml)
-[![dependencies](https://img.shields.io/badge/dependencies-none-0B6E5F)](pyproject.toml)
+[![dependencies](https://img.shields.io/badge/dependencies-textual-0B6E5F)](pyproject.toml)
 
 [Documentation](https://REPLACE-ME.github.io/ccsm/) ·
+[The harness](#the-harness) ·
 [Install](#installation) ·
-[Quick start](#quick-start) ·
 [Commands](#command-reference) ·
 [Security](SECURITY.md)
 
 </div>
+
+```
+ ccsm  harness v0.2.0                     Claude Code · vrps · mode default · session d2e16e65
+                                          › Reply with exactly the word: pong
+ AGENTS
+  Claude Code   vrps                      Claude Code
+  Codex         work                        pong                                         3.6s
+  opencode      own accounts
+  Gemini CLI    signed out                › What single word did you just reply with?
+  Grok          personal
+  Freebuff      unenrolled  launch only   Codex
+                                            ⚙ $ git status
+ ACCOUNTS · Claude Code                     ping
+  ● vrps         v•••••t@gmail.com
+    5h   ▰▰▰▰▰▱▱▱  66% left ↻ 00:00
+    week ▰▱▱▱▱▱▱▱  18% left ↻ Sat 07:30  ┌──────────────────────────────────────────────────┐
+    bapu         b•••••l@gmail.com       │ message the agent · /help · ctrl+p for everything│
+                                         └──────────────────────────────────────────────────┘
+ ^r redeem  ^n new  ^t mode  ^o open full  ^l limits                              ^p palette
+```
+
+## The harness
+
+`ccsm` with no arguments opens it. Pick an agent on the left and type. Each message runs
+that agent headless (`claude -p`, `codex exec`, `opencode run`, `gemini`, `grok -p`), and
+its reply streams in: text, the tools it ran, and errors. The session carries on to your
+next message, and `ctrl+o` continues the same session in the agent's own full-screen UI.
+
+**Every message is a fresh agent process.** That is why switching accounts works the same
+for every agent: the switch lands on disk, and the next message signs in as the new account.
+
+| Agent | Chat | Accounts | Usage windows |
+|---|---|---|---|
+| Claude Code | `claude -p` stream-json | adopt · add · switch · remove (the proven path below) | 5h + week, live from every reply and from `/usage` |
+| Codex | `codex exec --json` | adopt · add (scratch `CODEX_HOME`, live account untouched) · switch · remove | Codex's own reading per account, from its session logs |
+| opencode | `opencode run --format json` | its own `opencode auth switch` / `login`, from the palette | - |
+| Gemini CLI | `gemini -o stream-json` | adopt · add · switch · remove | - |
+| Grok | `grok -p` streaming-json | adopt · add · switch · remove | - |
+| Freebuff | launch only (no headless mode) | adopt · add · switch · remove | - |
+
+**Redeem a reset.** `ctrl+r` switches the selected agent to the account with the most of its
+usage window left. A window whose reset time has passed counts as full, and the sidebar
+marks it `ready - it reset`. It only ever happens when you press the key.
+
+**Keys:** `ctrl+p` every command · `ctrl+r` redeem · `ctrl+n` new session · `ctrl+t`
+permission mode (default → edit → yolo) · `ctrl+o` open full screen · `ctrl+l` refresh limits
+· `esc` stop the reply · `enter` on an account switches to it.
+
+**Slash commands:** `/agent <id>` · `/switch <name>` · `/adopt <name>` · `/add <name>` ·
+`/remove <name>` · `/redeem` · `/new` · `/open` · `/limits` · `/mode <mode>` · `/help`.
+
+**Your prompt never goes on a command line.** It is written to the agent's stdin. On Windows
+the npm shims (`codex.cmd`, `gemini.cmd`…) pass argv through `cmd.exe`, where a `&` or `|` in
+a prompt would run as a command.
+
+### Adding an agent
+
+Any CLI with a print mode works. Add it, or override a built-in, in
+`<ccsm home>/agents.json` (`ccsm where` shows the folder):
+
+```json
+{
+  "aider": {"name": "Aider", "bin": "aider", "chat": ["--yes", "--message", "{prompt}"]},
+  "codex": {"bin": "codex-nightly"}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `chat` | argv for one headless turn. The prompt goes to stdin unless an arg contains `{prompt}` (refused for `.cmd` shims on Windows) |
+| `fmt` | output parser: `claude`, `codex`, `opencode`, `gemini`, `grok`, or `text` (default: stream stdout as is) |
+| `resume` | args that continue a session, with `{session}` filled in |
+| `modes` | extra args for the `edit` and `yolo` permission modes |
+| `auth_files` | the files that hold the signed-in account; listing them enables adopt / switch |
+| `login` | args that sign an account in; `home_env` relocates `auth_files` for a scratch sign-in |
+
+---
+
+## Claude Code account switching
+
+The harness grew out of this, and it is still the most careful path: it switches which
+Claude subscription account a **running** Claude Code session uses. Same process, same
+conversation, no `/login`, no `/logout`, no restart. `ccsm classic` opens the original
+Claude-only manager:
 
 ```
   ccsm  claude code session manager                                                         v0.1.0
@@ -121,7 +206,8 @@ ccsm switch work
 
 | Command | Description |
 |---|---|
-| `ccsm` | Open the keyboard-driven profile manager |
+| `ccsm` | Open the harness |
+| `ccsm classic` | Open the original Claude-only profile manager |
 | `ccsm list` | Profiles with masked identity, plan, auth state, last verification |
 | `ccsm switch <name>` | Make `<name>` active — applies to the next model request |
 | `ccsm adopt <name>` | Enrol the account already signed in, no browser |
@@ -134,7 +220,7 @@ ccsm switch work
 **Inside Claude Code:** `/ccsm`, `/ccsm list`, `/ccsm add <name>`, `/ccsm switch <name>`,
 `/ccsm where`.
 
-**Manager keys:** `↑↓` / `j` `k` move · `⏎` switch · `l` run · `a` add · `A` adopt ·
+**Classic manager keys:** `↑↓` / `j` `k` move · `⏎` switch · `l` run · `a` add · `A` adopt ·
 `r` reverify · `d` remove · `u` usage · `R` refresh · `?` help · `q` quit. Digits move to a
 row and never switch. On a narrow terminal the keybar shows what fits; `?` lists every key.
 
@@ -219,7 +305,8 @@ CredentialStore
 ## Development
 
 ```bash
-python tests/test_ccsm.py      # 27 tests · no network · no accounts · no Claude Code
+python tests/test_ccsm.py      # 32 tests · no network · no accounts · no Claude Code
+python tests/test_harness.py   # 10 tests · fake agents only · needs textual
 python -m pyflakes ccsm tests
 ```
 
@@ -237,9 +324,14 @@ two real subscription accounts.
 | `auth.py` | `claude auth` wrappers, state classification, version guard |
 | `launcher.py` | Preflight and launching into the runtime |
 | `usage.py` | Claude Code's own stats and limits (`/usage`, statusline), `Unavailable` otherwise |
-| `tui.py` | Raw ANSI, keyboard, warm palette |
+| `tui.py` | The classic manager: raw ANSI, keyboard, warm palette |
+| `agents.py` | Every agent as data, one stream parser per format, headless turns, Codex's limits |
+| `accounts.py` | adopt / add / switch / remove / redeem for every agent |
+| `app.py` | The harness UI (Textual) |
 
-Standard library only. No runtime dependencies.
+Textual is the one runtime dependency, for the harness. The classic manager and every
+subcommand are standard library only, and `ccsm` falls back to the classic manager if
+Textual is missing.
 
 ## Known limitations
 
@@ -260,8 +352,12 @@ Standard library only. No runtime dependencies.
   (verified on 2.1.220). If a later Claude Code sent it to the model instead, each read
   would cost one small request per account, and the columns would show that no limits
   were reported rather than a wrong number.
-- **No rotation, ever.** Switching is a key the user presses. ccsm will not react to a rate
-  limit or schedule anything.
+- **No rotation, ever.** Switching, redeem included, is a key the user presses. ccsm will
+  not react to a rate limit or schedule anything.
+- **Gemini resume is unverified.** ccsm passes Gemini's session id to `--resume`; Gemini's
+  help only promises `latest` or an index. If it refuses, `/new` starts a fresh session.
+- **Agents don't share context.** Switching agent mid-chat starts that agent's own session;
+  it does not see what the previous agent said.
 
 ## Contributing
 

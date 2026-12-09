@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ccsm"
-version = "0.1.0"
-description = "Switch which Claude subscription account a running Claude Code session uses, without /login or a restart"
+version = "0.2.0"
+description = "One TUI harness for every terminal coding agent - chat with Claude Code, Codex, opencode, Gemini and Grok, and switch their accounts"
 readme = "README.md"
 license = { file = "LICENSE" }
-keywords = ["claude", "claude-code", "oauth", "account-switcher", "cli"]
+keywords = ["claude", "claude-code", "codex", "opencode", "gemini", "tui", "harness", "account-switcher"]
 requires-python = ">=3.9"
-dependencies = []
+dependencies = ["textual>=8"]
 classifiers = [
     "Environment :: Console",
     "License :: OSI Approved :: MIT License",

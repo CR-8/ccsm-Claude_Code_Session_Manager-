@@ -98,14 +98,16 @@ class Profile:
 
 
 class ProfileStore:
-    def __init__(self) -> None:
+    def __init__(self, home=None) -> None:
+        """Claude Code's profiles by default; other agents keep theirs in their own home."""
+        self._home = Path(home) if home else None
         self.profiles: list[Profile] = []
         self.active: str | None = None
         self.load()
 
     @property
     def home(self) -> Path:
-        return ccsm_home()
+        return self._home or ccsm_home()
 
     @property
     def path(self) -> Path:
@@ -164,9 +166,10 @@ class ProfileStore:
         if any(p.id == pid for p in self.profiles):
             raise ValueError(f"profile '{pid}' already exists")
         p = Profile(id=pid, name=name)
-        p.enroll_dir.mkdir(parents=True, exist_ok=True)
-        if os.name == "posix":
-            os.chmod(p.enroll_dir, 0o700)
+        if self._home is None:      # enrol dirs are Claude Code's; other agents sign in elsewhere
+            p.enroll_dir.mkdir(parents=True, exist_ok=True)
+            if os.name == "posix":
+                os.chmod(p.enroll_dir, 0o700)
         self.profiles.append(p)
         return p
 
