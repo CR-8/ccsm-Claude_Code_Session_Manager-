@@ -18,3 +18,4 @@ htmlcov/
 .claude.json
 *.ccsm-backup
 store/
+brag-output/

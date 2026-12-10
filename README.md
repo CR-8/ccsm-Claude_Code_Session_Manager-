@@ -20,6 +20,8 @@ per agent, see how much of each usage window is left, and redeem a reset with on
 
 </div>
 
+<p align="center"><a href="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/ccsm-1.0.mp4"><img src="docs/ccsm-1.0.gif" alt="ccsm 1.0 in 21 seconds: the work account hits its 5-hour limit, /redeem moves to the personal account at 0%, five coding agents in one terminal, a turn rewound with esc esc, a reply compacted from 78 to 33 tokens for handoff, and the ccsm wordmark built from pixel cells" width="900"></a><br><sub>21 seconds. Click for the video with sound.</sub></p>
+
 <p align="center"><img src="docs/harness.png" alt="ccsm: threads, agents and accounts on the left; a new thread's overview with a 24-hour usage chart on the right" width="900"></p>
 <p align="center"><img src="docs/harness-thread.png" alt="A thread: the prompt, Claude Code's reply, folded tool calls, the turn's diff stat, and the @ file menu open in the composer" width="900"></p>
 
