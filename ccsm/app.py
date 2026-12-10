@@ -1643,9 +1643,10 @@ class Harness(App):
             self.call_from_thread(self.hint, "reading how you use Claude Code…")
             self.pet = pets.hatch(h, pets.claude_usage())
             pets.save(self.pet)
-        self.call_from_thread(self.push_screen,
-                              pets.PetScreen(self.pet, h, self.agent_names(), hatching=hatching),
-                              lambda _: self.refresh_side())
+        # built on the UI thread: on 3.9 a Screen made here has no event loop
+        self.call_from_thread(lambda: self.push_screen(
+            pets.PetScreen(self.pet, h, self.agent_names(), hatching=hatching),
+            lambda _: self.refresh_side()))
 
     # -- thread actions
 
