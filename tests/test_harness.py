@@ -7,6 +7,7 @@ CCSM_HOME / CCSM_RUNTIME are pinned there before ccsm is imported.
 
 import asyncio
 import base64
+import importlib.util
 import json
 import os
 import sys
@@ -812,7 +813,7 @@ def _claude_logs(tag: str, replies: int, model: str = "claude-opus-5-5", tool: s
 
 def test_pets_are_open_source_sprites_drawn_from_claude_code_use():
     from ccsm import pet as pets
-    assert len(pets.SPRITES) == 25 and set(pets.TIER_OF) == set(pets.SPRITES)
+    assert len(pets.SPRITES) == 83 and set(pets.TIER_OF) == set(pets.SPRITES)
     sheet = json.loads((Path(pets.__file__).with_name("sprites.json")).read_text("utf-8"))
     assert sheet["license"] == "CC0-1.0" and "0x72" in sheet["source"]
 
@@ -833,7 +834,8 @@ def test_pets_are_open_source_sprites_drawn_from_claude_code_use():
     drawn = [pets.hatch(dict(h, words=[f"w{i}"]), usage) for i in range(300)]
     common = [p["species"] for p in drawn if p["tier"] == "common"]
     undead = sum(s in pets.AFFINITY["night owl"] for s in common) / max(1, len(common))
-    assert undead > 0.5, f"a night owl draws mostly undead commons, got {undead:.0%}"
+    plain = len(pets.AFFINITY["night owl"] & set(pets.TIERS["common"])) / len(pets.TIERS["common"])
+    assert undead > 1.4 * plain, f"a night owl draws more night commons: {undead:.0%} vs {plain:.0%}"
     assert 0 < sum(p["shiny"] for p in drawn) < 60, "shinies are rare but real"
 
     rows = pets.pixels(one)
@@ -846,7 +848,9 @@ def test_pets_are_open_source_sprites_drawn_from_claude_code_use():
     assert shiny != rows and [c is None for r in shiny for c in r] == \
         [c is None for r in rows for c in r], "shiny: same shape, other colours"
     hi = pets.pixels(one, size=128)
-    assert len(hi) == 128 and pets.image(hi).size == (128, 128)
+    assert len(hi) == 128
+    if importlib.util.find_spec("PIL"):         # only the optional real-pixels path needs it
+        assert pets.image(hi).size == (128, 128)
     art = pets.render(rows).plain.splitlines()
     assert len(art) == 16 and len(art[0]) == 32
     assert len(pets.egg(one, crack=True, size=128)) == 128

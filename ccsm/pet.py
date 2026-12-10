@@ -1,7 +1,8 @@
 """A pet hatched from how you use Claude Code (and ccsm).
 
-The pets are 0x72's DungeonTileset II creatures (CC0, https://0x72.itch.io/dungeontileset-ii),
-with their own four-frame idle animations. Which one you get is a seeded draw from your
+The pets are CC0 pixel creatures from 0x72's DungeonTileset II
+(https://0x72.itch.io/dungeontileset-ii) and Pixel-boy & AAA's Ninja Adventure
+(https://pixel-boy.itch.io/ninja-adventure-asset-pack), with their own idle animations. Which one you get is a seeded draw from your
 Claude Code use: how much you use it sets the odds of a rarer tier, and what you do -
 working at night, running commands, editing files, leaning on the biggest models, hopping
 between projects - tilts the draw toward creatures that suit it; one in sixteen comes out
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import colorsys
 import hashlib
+import importlib
 import json
 import random
 import re
@@ -35,7 +37,7 @@ from .ui import C, Ask, Chip, bracket, chip, line_gauge, meter
 # optional textual-image package; half-block text everywhere else. Its terminal query
 # has to happen before the app starts, which importing it here does.
 try:
-    import textual_image.renderable  # noqa: F401
+    importlib.import_module("textual_image.renderable")
     from textual_image.widget import Image as PixelImage
 except Exception:           # not installed, or a terminal it cannot ask
     PixelImage = None
@@ -47,24 +49,34 @@ PAD = 3                     # rows above the egg
 _SHEET = json.loads(Path(__file__).with_name("sprites.json").read_text("utf-8"))
 SPRITES = _SHEET["sprites"]
 TIERS = {"common": ["goblin", "imp", "skelet", "zombie", "tiny_zombie", "ice_zombie",
-                    "muddy", "swampy"],
+                    "muddy", "swampy", "slug", "tiny_slug", "bat", "slime", "larva", "mouse",
+                    "mushroom", "butterfly", "chicken", "frog", "cat", "dog", "pig", "cub",
+                    "mole", "eye", "mollusc"],
          "uncommon": ["masked_orc", "orc_warrior", "orc_shaman", "wogol", "chort",
-                      "necromancer"],
+                      "necromancer", "pumpkin_dude", "dwarf_f", "dwarf_m", "doc", "axolotl",
+                      "bamboo", "owl", "panda", "raccoon", "kappa", "snake", "spider", "octopus",
+                      "cow", "donkey", "horse", "monkey", "parrot", "lantern", "heart", "flame",
+                      "egg_boy", "eskimo"],
          "rare": ["elf_f", "elf_m", "lizard_f", "lizard_m", "knight_f", "knight_m",
-                  "wizzard_f", "wizzard_m"],
-         "legendary": ["ogre", "big_zombie", "big_demon"]}
+                  "wizzard_f", "wizzard_m", "angel", "ninja", "samurai", "knight", "princess",
+                  "robot", "master", "vampire", "skeleton", "spirit", "reptile", "beast", "bear",
+                  "lion", "cyclops", "skull"],
+         "legendary": ["ogre", "big_zombie", "big_demon", "dragon", "trex"]}
 TIER_OF = {name: tier for tier, names in TIERS.items() for name in names}
 # what you do -> who you get: each habit doubles the odds of the creatures that suit it
 AFFINITY = {"night owl": {"zombie", "tiny_zombie", "ice_zombie", "skelet", "necromancer",
-                          "big_zombie"},
-            "terminal": {"goblin", "orc_warrior", "masked_orc", "ogre", "chort"},
-            "builder": {"knight_f", "knight_m", "lizard_f", "lizard_m", "wogol"},
-            "big models": {"wizzard_f", "wizzard_m", "necromancer", "orc_shaman", "big_demon"},
-            "quick models": {"imp", "goblin", "tiny_zombie", "swampy"},
-            "explorer": {"elf_f", "elf_m", "lizard_f", "lizard_m", "muddy"}}
+                          "big_zombie", "owl", "bat", "vampire", "spirit", "skull"},
+            "terminal": {"goblin", "orc_warrior", "masked_orc", "ogre", "chort", "ninja", "robot"},
+            "builder": {"knight_f", "knight_m", "lizard_f", "lizard_m", "wogol", "dwarf_f", "dwarf_m", "mole"},
+            "big models": {"wizzard_f", "wizzard_m", "necromancer", "orc_shaman", "big_demon", "angel", "master", "dragon"},
+            "quick models": {"imp", "goblin", "tiny_zombie", "swampy", "mouse", "slime"},
+            "explorer": {"elf_f", "elf_m", "lizard_f", "lizard_m", "muddy", "frog", "parrot", "butterfly"}}
 SOUNDS = {"zombie": "braaains", "skelet": "*rattle*", "imp": "hehehe", "goblin": "nyeh!",
           "orc": "WAAGH", "elf": "~la la~", "knight": "huzzah!", "wizzard": "*sparkle*",
-          "lizard": "hssss", "demon": "*rumble*", "ogre": "OGRE HAPPY"}
+          "lizard": "hssss", "demon": "*rumble*", "ogre": "OGRE HAPPY",
+          "owl": "hoo hoo", "cat": "mrrow", "dog": "woof!", "cow": "moo", "pig": "oink",
+          "frog": "ribbit", "robot": "beep boop", "dragon": "*roar*", "ninja": "...",
+          "chicken": "bawk!", "slime": "*blorp*", "bat": "skree!"}
 STOP = set("""this that with from have what your into about there their would could
 should which when then than them they will just like make made only also more some other
 been were does dont didnt cant wont here want need please file files code using used
@@ -331,7 +343,7 @@ def _draw(pet: dict, frame: int, lift: int, size: int) -> list:
     scale = sheet["scale"] * k
     palette = [_shiny(c) for c in sheet["palette"]] if pet.get("shiny") else sheet["palette"]
     digits = _SHEET["digits"]
-    rows = sheet["frames"][frame]
+    rows = sheet["frames"][frame % len(sheet["frames"])]
     w, h = sheet["w"] * scale, sheet["h"] * scale
     ground = size - 2 * k                              # feet here, shadow below
     top, left = ground - h - lift * k, (size - w) // 2
@@ -577,7 +589,7 @@ def load() -> dict | None:
         return None
     if not isinstance(pet, dict) or "species" not in pet:
         return None
-    if pet["species"] not in SPRITES:        # a pet from before the sprites: same name,
+    if pet["species"] not in SPRITES or "hat" in pet:  # from before the sprites: same name,
         names = sorted(SPRITES)              # same level, one of the creatures now
         pet["species"] = names[int(pet.get("seed", 0)) % len(names)]
         pet["tier"] = TIER_OF[pet["species"]]

@@ -144,8 +144,8 @@ file in `$EDITOR`. A theme file only needs the keys it changes:
 Keys: `bg surface panel raised line text muted faint accent ok warn err empty ramp`.
 
 **Your pet.** `/pet` (or `ctrl+x z`) hatches a pet drawn from how you use Claude Code. The
-pets are the 25 creatures of 0x72's [DungeonTileset II](https://0x72.itch.io/dungeontileset-ii)
-(CC0), with their own idle animations, in four tiers: common, uncommon, rare, legendary.
+pets are 83 creatures from 0x72's [DungeonTileset II](https://0x72.itch.io/dungeontileset-ii)
+and Pixel-boy & AAA's [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) (both CC0), with their own idle animations, in four tiers: common, uncommon, rare, legendary.
 ccsm reads counts from Claude Code's session logs (`~/.claude/projects`: replies, models,
 tools, hours - never the text) and your ccsm threads; the more you use it, the better the
 odds of a rare draw, and your habits tilt it - night work toward the undead, a Bash-heavy
@@ -493,7 +493,8 @@ Textual is missing.
 
 ## Credits
 
-Pet sprites: [DungeonTileset II](https://0x72.itch.io/dungeontileset-ii) by 0x72, released
+Pet sprites: [DungeonTileset II](https://0x72.itch.io/dungeontileset-ii) by 0x72 and
+[Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by Pixel-boy & AAA, both released
 under CC0 (public domain); rebuilt into `ccsm/sprites.json` by `tools/build_sprites.py`.
 Widget ideas ported from [terminui](https://github.com/ahmadawais/terminui) (Apache-2.0).
 Skills and sets: the [ruledrop community](https://github.com/CR-8/ruledrop-community).
