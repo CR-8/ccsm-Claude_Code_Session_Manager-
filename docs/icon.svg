@@ -1,9 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="ccsm">
   <title>ccsm</title>
-  <rect width="32" height="32" rx="9" fill="#0a0a0a"/>
-  <!-- a stored account, waiting -->
-  <circle cx="12" cy="16" r="6.4" fill="#a4d4c5"/>
-  <!-- the active account, in front -->
-  <circle cx="20.4" cy="16" r="8.4" fill="#0a0a0a"/>
-  <circle cx="20.4" cy="16" r="6.4" fill="#ff4d8b"/>
+  <rect width="32" height="32" fill="#0a0a0a"/>
+  <!-- a usage window, nearly spent -->
+  <rect x="5" y="19" width="22" height="5" fill="#2a2a2a"/>
+  <rect x="5" y="19" width="17" height="5" fill="#f0803c"/>
+  <path d="M16 6v9M12.1 8.25l7.8 4.5M12.1 12.75l7.8-4.5" stroke="#f0803c" stroke-width="2" stroke-linecap="square"/>
 </svg>

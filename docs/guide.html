@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-acc="work">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#e8e8e4">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/martian-100_800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/switzer-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<title>Guide: every key and command in ccsm</title>
+<meta name="description" content="Every key, leader key, slash command and command-line command in ccsm 1.0, read from the harness's own tables.">
+<link rel="canonical" href="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/guide.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ccsm">
+<meta property="og:title" content="ccsm guide: every key and command">
+<meta property="og:description" content="Keys, the ctrl+x leader, slash commands and the command line, on one page.">
+<meta property="og:url" content="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/guide.html">
+<meta property="og:image" content="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/og.png">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="head">
+  <a class="brand" href="./"><svg class="logo" viewBox="0 0 11 11" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M0 7h11v4H0zM5 0h1v5H5zM2 1h1v1H2zM8 1h1v1H8zM3 2h1v1H3zM7 2h1v1H7zM2 4h1v1H2zM8 4h1v1H8z"/><path fill="var(--acc)" d="M1 8h6v2H1z"/></svg>ccsm <small>v1.0.0</small></a>
+  <div class="meter" data-meter role="status" aria-live="off" aria-label="This page's usage meter">
+    <span class="who"><span>as </span><b data-acc-name>work</b></span>
+    <span class="bar" aria-hidden="true"><i></i></span>
+    <span class="pct"><span data-pct>3%</span> <span class="muted">5h</span></span>
+    <span class="redeem" data-redeem aria-hidden="true">redeemed → personal</span>
+  </div>
+  <nav class="nav" aria-label="Main">
+    <a href="guide.html" aria-current="page"><span class="roll"><span>Guide</span><span aria-hidden="true">Guide</span></span></a>
+    <a class="wide" href="./#install"><span class="roll"><span>Install</span><span aria-hidden="true">Install</span></span></a>
+    <a class="cta" href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-"><span class="roll"><span>GitHub</span><span aria-hidden="true">GitHub</span></span></a>
+  </nav>
+</header>
+<main id="main">
+  <section class="page-head" aria-labelledby="h1"><div class="wrap grid">
+    <h1 id="h1" data-intro><span class="line-mask"><span>Every key,</span></span><span class="line-mask"><span>every <span class="hatch">command</span>.</span></span></h1>
+    <p class="lede">Read straight from the harness's own tables, so this page and the app agree. <kbd>ctrl+x</kbd> <kbd>h</kbd> shows the same list inside ccsm.</p>
+    <ul class="toc"><li><a href="#keys">Keys</a></li><li><a href="#leader">The leader key</a></li><li><a href="#commands">Slash commands</a></li><li><a href="#cli">Command line</a></li></ul>
+  </div><canvas class="field" data-field="hero" aria-hidden="true"></canvas></section>
+  <section class="wrap" id="keys" aria-labelledby="h-keys"><div class="grid"><div class="ref"><h2 id="h-keys">Keys</h2><div><h3>Compose</h3><table><tbody><tr><td><kbd>enter</kbd></td><td>send · queues while busy</td></tr><tr><td><kbd>shift+enter</kbd></td><td>new line</td></tr><tr><td><kbd>ctrl+j</kbd> <kbd>\</kbd> <kbd>enter</kbd></td><td>new line</td></tr><tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>earlier prompts</td></tr><tr><td><kbd>ctrl+r</kbd></td><td>search prompts</td></tr><tr><td><kbd>ctrl+g</kbd></td><td>write in $EDITOR</td></tr><tr><td><kbd>ctrl+s</kbd></td><td>stash the draft</td></tr><tr><td><kbd>/</kbd> <kbd>@</kbd> <kbd>!</kbd></td><td>commands, files, shell</td></tr></tbody></table><h3>Run</h3><table><tbody><tr><td><kbd>esc</kbd></td><td>stop the reply</td></tr><tr><td><kbd>esc</kbd> <kbd>esc</kbd></td><td>rewind · clear draft</td></tr><tr><td><kbd>shift+tab</kbd></td><td>permission mode</td></tr><tr><td><kbd>alt+p</kbd></td><td>model</td></tr><tr><td><kbd>ctrl+o</kbd></td><td>expand tool calls</td></tr><tr><td><kbd>ctrl+c</kbd></td><td>stop · clear · quit</td></tr><tr><td><kbd>ctrl+d</kbd> <kbd>×2</kbd></td><td>quit</td></tr></tbody></table><h3>Move</h3><table><tbody><tr><td><kbd>ctrl+n</kbd></td><td>new thread</td></tr><tr><td><kbd>ctrl+p</kbd></td><td>command palette</td></tr><tr><td><kbd>ctrl+x</kbd></td><td>leader key</td></tr><tr><td><kbd>pgup</kbd> <kbd>pgdn</kbd></td><td>scroll</td></tr><tr><td><kbd>ctrl+l</kbd></td><td>redraw</td></tr></tbody></table></div></div></div></section><section class="wrap" id="leader" aria-labelledby="h-leader"><div class="grid"><div class="ref"><h2 id="h-leader">The leader key</h2><div><p class="muted">Press <kbd>ctrl+x</kbd>, then one key. Borrowed from opencode.</p><h3>Threads</h3><table><tbody><tr><td><kbd>ctrl+x</kbd> <kbd>n</kbd></td><td>new thread</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>l</kbd></td><td>list threads</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>g</kbd></td><td>rewind</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>1-9</kbd></td><td>jump to a thread</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>p</kbd></td><td>pin</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>x</kbd></td><td>export</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>b</kbd></td><td>sidebar</td></tr></tbody></table><h3>Agent</h3><table><tbody><tr><td><kbd>ctrl+x</kbd> <kbd>a</kbd></td><td>agent</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>m</kbd></td><td>model</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>c</kbd></td><td>compact</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>e</kbd></td><td>editor</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>o</kbd></td><td>open its own UI</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>y</kbd></td><td>copy reply</td></tr></tbody></table><h3>Files &amp; usage</h3><table><tbody><tr><td><kbd>ctrl+x</kbd> <kbd>u</kbd></td><td>undo turn</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>r</kbd></td><td>redo</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>d</kbd></td><td>diff</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>w</kbd></td><td>worktree</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>s</kbd></td><td>status</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>R</kbd></td><td>redeem a reset</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>h</kbd></td><td>help</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>q</kbd></td><td>quit</td></tr></tbody></table><h3>You</h3><table><tbody><tr><td><kbd>ctrl+x</kbd> <kbd>t</kbd></td><td>themes</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>z</kbd></td><td>pet</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>k</kbd></td><td>skills</td></tr><tr><td><kbd>ctrl+x</kbd> <kbd>i</kbd></td><td>browser</td></tr></tbody></table></div></div></div></section><section class="wrap" id="commands" aria-labelledby="h-commands"><div class="grid"><div class="ref"><h2 id="h-commands">Slash commands</h2><div><p class="muted">Type <kbd>/</kbd> in the composer for the menu, or <kbd>ctrl+p</kbd> for the palette.</p><table><tbody><tr><td><code>/help</code></td><td>keys and commands</td></tr><tr><td><code>/new</code></td><td>new thread</td></tr><tr><td><code>/clear</code></td><td>new thread (as in Claude Code)</td></tr><tr><td><code>/resume</code></td><td>open an earlier thread</td></tr><tr><td><code>/rewind</code></td><td>go back to before an earlier message</td></tr><tr><td><code>/undo</code></td><td>put the last turn&#x27;s files back</td></tr><tr><td><code>/redo</code></td><td>bring back what undo or rewind removed</td></tr><tr><td><code>/compact</code></td><td>fresh agent session carrying the conversation</td></tr><tr><td><code>/model</code></td><td>this thread&#x27;s model</td></tr><tr><td><code>/agent</code></td><td>this thread&#x27;s agent</td></tr><tr><td><code>/mode</code></td><td>permissions: ask, edit, full, plan</td></tr><tr><td><code>/effort</code></td><td>how hard it thinks: low … max, or auto</td></tr><tr><td><code>/plan</code></td><td>plan mode</td></tr><tr><td><code>/review</code></td><td>have the agent review uncommitted changes</td></tr><tr><td><code>/init</code></td><td>have the agent write its memory file</td></tr><tr><td><code>/diff</code></td><td>what changed</td></tr><tr><td><code>/status</code></td><td>overview: usage, accounts, rules</td></tr><tr><td><code>/usage</code></td><td>every account&#x27;s usage windows</td></tr><tr><td><code>/redeem</code></td><td>move to the account with the most left</td></tr><tr><td><code>/bind</code></td><td>run this thread as an account</td></tr><tr><td><code>/unbind</code></td><td>back to the live account</td></tr><tr><td><code>/rule &lt;name&gt;</code></td><td>default account for this project + agent</td></tr><tr><td><code>/rules</code></td><td>list account rules</td></tr><tr><td><code>/switch &lt;name&gt;</code></td><td>switch the live account</td></tr><tr><td><code>/adopt &lt;name&gt;</code></td><td>keep the signed-in account under a name</td></tr><tr><td><code>/add &lt;name&gt;</code></td><td>sign in another account</td></tr><tr><td><code>/remove &lt;name&gt;</code></td><td>forget an account</td></tr><tr><td><code>/rename-account &lt;name&gt;</code></td><td>&lt;name&gt; &lt;new name&gt;: change an account&#x27;s name</td></tr><tr><td><code>/theme</code></td><td>themes: pick one, or new / set / edit your own</td></tr><tr><td><code>/pet</code></td><td>your pet, hatched from your chat history</td></tr><tr><td><code>/skills</code></td><td>skills and sets for your agents (ruledrop)</td></tr><tr><td><code>/browse</code></td><td>[address or search]: the web, in a text browser</td></tr><tr><td><code>/worktree</code></td><td>this thread on its own branch and folder</td></tr><tr><td><code>/commit</code></td><td>git add -A and commit</td></tr><tr><td><code>/push</code></td><td>git push</td></tr><tr><td><code>/pr</code></td><td>open a pull request</td></tr><tr><td><code>/export</code></td><td>save this thread as markdown</td></tr><tr><td><code>/copy</code></td><td>copy the last reply</td></tr><tr><td><code>/editor</code></td><td>write the prompt in $EDITOR</td></tr><tr><td><code>/rename &lt;name&gt;</code></td><td>rename this thread</td></tr><tr><td><code>/pin</code></td><td>pin or unpin this thread</td></tr><tr><td><code>/archive</code></td><td>archive this thread</td></tr><tr><td><code>/open</code></td><td>continue in the agent&#x27;s own UI</td></tr><tr><td><code>/exit</code></td><td>quit ccsm</td></tr></tbody></table></div></div></div></section><section class="wrap" id="cli" aria-labelledby="h-cli"><div class="grid"><div class="ref"><h2 id="h-cli">Command line</h2><div><table><tbody><tr><td><code>ccsm</code></td><td>open the harness in this folder</td></tr><tr><td><code>ccsm adopt &lt;name&gt;</code></td><td>keep the signed-in account under a name</td></tr><tr><td><code>ccsm list</code></td><td>every stored account and its state</td></tr><tr><td><code>ccsm switch &lt;name&gt;</code></td><td>make an account the live one</td></tr><tr><td><code>ccsm rename &lt;name&gt; &lt;new&gt;</code></td><td>rename an account; its sign-in and bindings stay</td></tr><tr><td><code>ccsm statusline</code></td><td>Claude Code's status line, recording each account's windows</td></tr><tr><td><code>ruledrop</code></td><td>the skills dashboard on its own</td></tr></tbody></table></div></div></div></section>
+</main>
+<footer class="foot">
+  <canvas class="field" data-field="foot" aria-hidden="true"></canvas>
+  <div class="inner">
+    <div class="mark">
+      <div class="pet" data-pet>
+        <canvas width="64" height="64" role="img" aria-label="Your pet for this visit"></canvas>
+        <span data-pet-name>a pet</span><br>
+        <button type="button" data-pet-next>hatch another</button>
+      </div>
+    </div>
+    <div class="cols">
+      <p>This page spent <span class="spent" data-spent>3% of one window</span> and waited 0 minutes.</p>
+      <ul>
+        <li><a href="./">Home</a></li>
+        <li><a href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-">GitHub</a></li>
+        <li><a href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/blob/main/SECURITY.md">Security</a></li>
+        <li><a href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/blob/main/LICENSE">MIT license</a></li>
+      </ul>
+      <p>Pet sprites: <a href="https://0x72.itch.io/dungeontileset-ii">DungeonTileset II</a> by 0x72, CC0. Type: Switzer and Martian Mono.</p>
+    </div>
+  </div>
+</footer>
+<canvas class="curtain" aria-hidden="true"></canvas>
+<script src="vendor/gsap.min.js" defer></script>
+<script src="vendor/ScrollTrigger.min.js" defer></script>
+<script src="vendor/lenis.min.js" defer></script>
+<script src="site.js" defer></script>
+</body>
+</html>

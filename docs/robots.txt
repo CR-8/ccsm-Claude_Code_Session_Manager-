@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/sitemap.xml
