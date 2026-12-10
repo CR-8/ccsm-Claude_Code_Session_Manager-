@@ -5,22 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ccsm: every coding agent and every account, in one terminal</title>
 <meta name="description" content="One open-source terminal for Claude Code, Codex, opencode, Gemini CLI and Grok, with every account you hold. Redeem a reset, undo any turn.">
-<link rel="canonical" href="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/">
+<link rel="canonical" href="https://cr-8.github.io/ccsm/">
 <meta name="theme-color" content="#e8e8e4">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ccsm">
 <meta property="og:title" content="ccsm: hit the limit, keep coding">
 <meta property="og:description" content="One terminal for Claude Code, Codex, opencode, Gemini CLI and Grok, and every account you hold for them.">
-<meta property="og:url" content="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/">
-<meta property="og:image" content="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/og.png">
+<meta property="og:url" content="https://cr-8.github.io/ccsm/">
+<meta property="og:image" content="https://cr-8.github.io/ccsm/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="ccsm: hit the limit, keep coding">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="ccsm: hit the limit, keep coding">
 <meta name="twitter:description" content="One terminal for Claude Code, Codex, opencode, Gemini CLI and Grok, and every account you hold for them.">
-<meta name="twitter:image" content="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/og.png">
+<meta name="twitter:image" content="https://cr-8.github.io/ccsm/og.png">
 <link rel="preload" href="fonts/martian-100_800-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/switzer-500-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
@@ -28,8 +28,8 @@
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"ccsm","applicationCategory":"DeveloperApplication",
  "operatingSystem":"Windows, Linux","softwareVersion":"1.1.0","license":"https://opensource.org/licenses/MIT",
  "description":"A terminal harness for Claude Code, Codex, opencode, Gemini CLI and Grok, with multi-account switching.",
- "url":"https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/",
- "codeRepository":"https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-",
+ "url":"https://cr-8.github.io/ccsm/",
+ "codeRepository":"https://github.com/CR-8/ccsm",
  "offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
 </script>
 </head>
@@ -47,7 +47,7 @@
   <nav class="nav" aria-label="Main">
     <a href="guide.html"><span class="roll"><span>Guide</span><span aria-hidden="true">Guide</span></span></a>
     <a class="wide" href="#install"><span class="roll"><span>Install</span><span aria-hidden="true">Install</span></span></a>
-    <a class="cta" href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-"><span class="roll"><span>GitHub</span><span aria-hidden="true">GitHub</span></span></a>
+    <a class="cta" href="https://github.com/CR-8/ccsm"><span class="roll"><span>GitHub</span><span aria-hidden="true">GitHub</span></span></a>
   </nav>
 </header>
 
@@ -67,7 +67,7 @@
       <p class="lede">ccsm is one terminal for Claude Code, Codex, opencode, Gemini CLI and Grok, and for every account you hold on each of them. When a 5-hour window runs dry, <code>/redeem</code> moves you to the account with the most of it left. This page has a window too: read, and the field below fills.</p>
       <div class="ctas" data-intro-fade>
         <a class="btn solid" href="#install"><span class="roll"><span>Install ccsm</span><span aria-hidden="true">Install ccsm</span></span><span class="arrow" aria-hidden="true">↓</span></a>
-        <a class="btn" href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-"><span>Read the source</span></a>
+        <a class="btn" href="https://github.com/CR-8/ccsm"><span>Read the source</span></a>
       </div>
       <p class="small" data-intro-fade>MIT licensed. Windows, Linux and WSL, Python 3.9 or newer, 65 offline tests.</p>
     </div>
@@ -202,9 +202,9 @@
   <section class="install wrap" id="install" aria-labelledby="h-install">
     <div class="grid">
       <h2 id="h-install">Running in four commands</h2>
-      <p class="note">Python 3.9 or newer, and the agents you want on your PATH. macOS needs a Keychain store first: <a href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-#platform-support">help wanted</a>.</p>
+      <p class="note">Python 3.9 or newer, and the agents you want on your PATH. macOS needs a Keychain store first: <a href="https://github.com/CR-8/ccsm#platform-support">help wanted</a>.</p>
       <ol class="steps">
-        <li><h3>Get the code</h3><div class="cmds"><div class="cmd-row"><code>git clone https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-</code><button class="copy" type="button">copy</button></div></div></li>
+        <li><h3>Get the code</h3><div class="cmds"><div class="cmd-row"><code>git clone https://github.com/CR-8/ccsm</code><button class="copy" type="button">copy</button></div></div></li>
         <li><h3>Install<span>Puts <code>ccsm</code> on your PATH and adds the <code>/ccsm</code> skill to Claude Code.</span></h3><div class="cmds"><div class="cmd-row"><code>./install.sh</code><button class="copy" type="button" aria-label="copy, Linux and WSL">copy</button></div><div class="cmd-row"><code>.\install.ps1</code><button class="copy" type="button" aria-label="copy, Windows PowerShell">copy</button></div></div></li>
         <li><h3>Keep the account you are signed in as</h3><div class="cmds"><div class="cmd-row"><code>ccsm adopt work</code><button class="copy" type="button">copy</button></div></div></li>
         <li><h3>Open it in a project<span>Then <code>/add</code> signs in your next account.</span></h3><div class="cmds"><div class="cmd-row"><code>ccsm</code><button class="copy" type="button">copy</button></div></div></li>
@@ -227,9 +227,9 @@
       <p>This page spent <span class="spent" data-spent>3% of one window</span> and waited 0 minutes.</p>
       <ul>
         <li><a href="guide.html">Guide</a></li>
-        <li><a href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-">GitHub</a></li>
-        <li><a href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/blob/main/SECURITY.md">Security</a></li>
-        <li><a href="https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/blob/main/LICENSE">MIT license</a></li>
+        <li><a href="https://github.com/CR-8/ccsm">GitHub</a></li>
+        <li><a href="https://github.com/CR-8/ccsm/blob/main/SECURITY.md">Security</a></li>
+        <li><a href="https://github.com/CR-8/ccsm/blob/main/LICENSE">MIT license</a></li>
       </ul>
       <p>Pet sprites: <a href="https://0x72.itch.io/dungeontileset-ii">DungeonTileset II</a> by 0x72 and <a href="https://pixel-boy.itch.io/ninja-adventure-asset-pack">Ninja Adventure</a> by Pixel-boy &amp; AAA, CC0. Type: Switzer and Martian Mono.</p>
     </div>

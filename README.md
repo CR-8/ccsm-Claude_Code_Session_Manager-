@@ -9,25 +9,25 @@ per agent, see how much of each usage window is left, and move to the one with t
 in one key. Every turn can be undone, and a thread can move to another agent without losing
 the conversation.
 
-[![tests](https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/actions/workflows/tests.yml/badge.svg)](https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/actions/workflows/tests.yml)
-[![release](https://img.shields.io/github/v/release/CR-8/ccsm-Claude_Code_Session_Manager-?color=0B6E5F)](https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/releases/latest)
+[![tests](https://github.com/CR-8/ccsm/actions/workflows/tests.yml/badge.svg)](https://github.com/CR-8/ccsm/actions/workflows/tests.yml)
+[![release](https://img.shields.io/github/v/release/CR-8/ccsm?color=0B6E5F)](https://github.com/CR-8/ccsm/releases/latest)
 [![license](https://img.shields.io/badge/license-MIT-0B6E5F)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.9%2B-0B6E5F)](pyproject.toml)
 [![dependencies](https://img.shields.io/badge/dependencies-textual-0B6E5F)](pyproject.toml)
 
-[Website](https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/) ·
-[Guide](https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/guide.html) ·
+[Website](https://cr-8.github.io/ccsm/) ·
+[Guide](https://cr-8.github.io/ccsm/guide.html) ·
 [Install](#install) ·
 [Keys](#keys-and-commands) ·
-[Release notes](https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/releases/latest) ·
+[Release notes](https://github.com/CR-8/ccsm/releases/latest) ·
 [Security](SECURITY.md)
 
 </div>
 
 <table>
 <tr>
-<td width="50%"><a href="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/ccsm-1.1.mp4"><img src="docs/ccsm-1.1.gif" alt="ccsm 1.1 in 20 seconds: a handoff that drops filler words but keeps every not, don't, only and unless; 83 pixel pets filling a grid; skills, a text browser and auto model; tested on Windows, macOS and Linux" width="100%"></a><br><sub><b>What's new in 1.1</b> · 20 s · click for sound</sub></td>
-<td width="50%"><a href="https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/ccsm-1.0.mp4"><img src="docs/ccsm-1.0.gif" alt="ccsm 1.0 in 21 seconds: the work account hits its 5-hour limit, /redeem moves to the personal account at 0%, five coding agents in one terminal, a turn rewound with esc esc, a reply compacted for handoff, and the ccsm wordmark built from pixel cells" width="100%"></a><br><sub><b>The tour</b> · 21 s · click for sound</sub></td>
+<td width="50%"><a href="https://cr-8.github.io/ccsm/ccsm-1.1.mp4"><img src="docs/ccsm-1.1.gif" alt="ccsm 1.1 in 20 seconds: a handoff that drops filler words but keeps every not, don't, only and unless; 83 pixel pets filling a grid; skills, a text browser and auto model; tested on Windows, macOS and Linux" width="100%"></a><br><sub><b>What's new in 1.1</b> · 20 s · click for sound</sub></td>
+<td width="50%"><a href="https://cr-8.github.io/ccsm/ccsm-1.0.mp4"><img src="docs/ccsm-1.0.gif" alt="ccsm 1.0 in 21 seconds: the work account hits its 5-hour limit, /redeem moves to the personal account at 0%, five coding agents in one terminal, a turn rewound with esc esc, a reply compacted for handoff, and the ccsm wordmark built from pixel cells" width="100%"></a><br><sub><b>The tour</b> · 21 s · click for sound</sub></td>
 </tr>
 </table>
 
@@ -72,7 +72,7 @@ that move is one key, and the conversation comes with you.
 - **Skills, a text browser, and auto effort and model** per message.
 - **Tested on Windows, macOS and Linux**, Python 3.9 and 3.12, on every push.
 
-[All release notes](https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/releases)
+[All release notes](https://github.com/CR-8/ccsm/releases)
 
 ## Install
 
@@ -80,8 +80,8 @@ Needs **Python 3.9+** and at least one agent CLI on your `PATH` (Claude Code, Co
 opencode, Gemini CLI, Grok). Account switching for Claude Code needs the Claude Code CLI.
 
 ```bash
-git clone https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-
-cd ccsm-Claude_Code_Session_Manager-
+git clone https://github.com/CR-8/ccsm
+cd ccsm
 
 ./install.sh          # macOS, Linux, WSL
 .\install.ps1         # Windows PowerShell
@@ -190,7 +190,7 @@ agent's own UI · `y` copy reply · `u` undo · `r` redo · `d` diff · `w` work
 
 `/clear` starts a new thread, as in Claude Code; `/compact` keeps the thread and starts a
 fresh agent session that carries the conversation. Every command and key is also in the
-[guide](https://cr-8.github.io/ccsm-Claude_Code_Session_Manager-/guide.html).
+[guide](https://cr-8.github.io/ccsm/guide.html).
 
 ### Accounts and limits
 

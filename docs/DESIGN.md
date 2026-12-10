@@ -8,7 +8,7 @@
 - Assets: two real screenshots of the harness (docs/harness.png, docs/harness-thread.png),
   the CC0 pet sprites ccsm ships (0x72, DungeonTileset II), real benchmark numbers.
 - Constraint: GitHub Pages serves docs/ as is. No build step. Relative URLs only (the
-  site lives under /ccsm-Claude_Code_Session_Manager-/).
+  site lives under /ccsm/).
 
 ## Stack
 Plain static HTML, CSS and one ES module, because Pages serves the folder directly and
