@@ -5,4 +5,4 @@ several accounts per agent (accounts.py), and switch the running Claude Code ses
 account without a restart (switcher.py).
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

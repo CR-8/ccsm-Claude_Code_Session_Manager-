@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ccsm"
-version = "1.0.0"
+version = "1.1.0"
 description = "One TUI harness for every terminal coding agent - chat with Claude Code, Codex, opencode, Gemini and Grok, and switch their accounts"
 readme = "README.md"
 license = { file = "LICENSE" }
