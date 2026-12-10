@@ -151,6 +151,7 @@ class SkillsScreen(Screen):
     def _fill(self, selector: str, rows: list, empty: str, keep: str | None = None) -> None:
         box = self.query_one(selector, OptionList)
         box.clear_options()
+        rows = list(dict(rows).items())     # a name listed twice would be a DuplicateID
         if rows:
             box.add_options([Option(label, id=key) for key, label in rows])
             keys = [key for key, _ in rows]
