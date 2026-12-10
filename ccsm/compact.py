@@ -139,7 +139,7 @@ def structure(segs: list[Segment]) -> list[Segment]:
 
 # --- stage B: information -----------------------------------------------------------------
 
-TOKEN = re.compile(r"```[\w+-]*|`[^`\n]{1,80}`|https?://\S+|[\w$@#][\w'./:\\@#$-]*|[^\w\s]")
+TOKEN = re.compile(r"```[\w+-]*|`[^`\n]{1,80}`|https?://\S+|[\w$@#][\w'’./:\\@#$-]*|[^\w\s]")
 # words that carry little on their own; they still score, but start low
 STOP = set("""a an the and or but if then so of to in on at by for with from into onto as is
 are was were be been being am do does did done have has had having it its this that these
@@ -167,9 +167,16 @@ ZIPF_MASS = sum(ZIPF.values())
 UNSEEN_VOCAB = 50_000          # the size the prior spreads its unseen mass over
 
 
+# words that flip or bound what a sentence says: "do not touch" must never become "do touch"
+NEGATION = set("not no nor never none nothing nobody neither without cannot unless except "
+               "only".split())
+
+
 def protected(tok: str) -> bool:
-    """What an agent taking over must not lose: paths, names, numbers, code, errors."""
-    return bool(tok.startswith("`") or re.search(r"\d", tok) or "/" in tok or "\\" in tok
+    """What an agent taking over must not lose: paths, names, numbers, code, errors, and
+    the words that turn an instruction around."""
+    return bool(tok.lower() in NEGATION or re.search(r"n['’]t$", tok, re.I)
+                or tok.startswith("`") or re.search(r"\d", tok) or "/" in tok or "\\" in tok
                 or tok.startswith(("http://", "https://"))
                 or re.search(r"[a-z][A-Z]|_\w|\w\.\w|^[A-Z]{2,}\w*$", tok)
                 or re.search(r"(Error|Exception)$", tok))

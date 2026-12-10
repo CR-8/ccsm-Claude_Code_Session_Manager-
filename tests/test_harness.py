@@ -1239,6 +1239,11 @@ def test_a_handoff_carries_a_long_thread_compacted_not_cut():
                  "step 39: carry on"):
         assert fact in carried, fact
     assert "step 39" not in t.transcript(upto=40)
+    # small words that turn an instruction around survive, however tight the budget
+    t.turns[0].prompt += ". Do not touch auth/session.py, don’t add pandas, only edit export."
+    tight = cp.compact(t, ratio=0.05).text
+    for phrase in ("not touch", "never load", "don’t add", "only edit"):
+        assert phrase in tight, (phrase, tight[:400])
     c = cp.compact(t, ratio=0.3)
     assert c.tokens_out <= 0.35 * c.tokens_in, c.ratio
     assert cp.unpack(cp.pack(c.text)) == c.text
