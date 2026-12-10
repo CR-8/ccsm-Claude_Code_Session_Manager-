@@ -25,6 +25,18 @@ per agent, see how much of each usage window is left, and redeem a reset with on
 <p align="center"><img src="docs/harness.png" alt="ccsm: threads, agents and accounts on the left; a new thread's overview with a 24-hour usage chart on the right" width="900"></p>
 <p align="center"><img src="docs/harness-thread.png" alt="A thread: the prompt, Claude Code's reply, folded tool calls, the turn's diff stat, and the @ file menu open in the composer" width="900"></p>
 
+## New in 1.1
+
+- **Handoff, compacted, not cut.** Switching agent, `/compact` and rewinding carry the whole
+  conversation, compacted to its key words. Paths, names, numbers, errors, function calls
+  and every word that turns an instruction around (`not`, `don't`, `only`, `unless`) are
+  always kept.
+- **83 pets**, from DungeonTileset II and Ninja Adventure (both CC0), up from 25.
+- **Skills, a text browser, and automatic effort and model** per message, from a small
+  local decision model.
+- **Tested on Windows, macOS and Linux**, Python 3.9 and 3.12, on every push.
+- [Release notes](https://github.com/CR-8/ccsm-Claude_Code_Session_Manager-/releases/tag/v1.1.0)
+
 ## What's in 1.0
 
 - **One harness for every agent.** Claude Code, Codex, opencode, Gemini CLI and Grok run
@@ -228,7 +240,7 @@ conversation, no `/login`, no `/logout`, no restart. `ccsm classic` opens the or
 Claude-only manager:
 
 ```
-  ccsm  claude code session manager                                                         v0.1.0
+  ccsm  claude code session manager                                                         v1.1.0
   ────────────────────────────────────────────────────────────────────────────────────────────────
   live Personal · runtime ~/.claude
 
@@ -452,8 +464,10 @@ two real subscription accounts.
 | `agents.py` | Every agent as data, one stream parser per format, headless turns, Codex's limits |
 | `accounts.py` | adopt / add / switch / remove / redeem for every agent; per-thread account homes and rules |
 | `threads.py` | Persistent threads and turns, per project |
+| `compact.py` | Handoff compaction: dedupe, keep the informative words, never drop a protected token or a negation |
 | `gitops.py` | Hidden per-turn checkpoints, diff, revert, worktrees, commit / push / PR |
 | `app.py` | The harness UI (Textual): layout, keys, threads, accounts |
+| `cli.py` | The `ccsm` command and its subcommands |
 | `pet.py` | The pet: drawn from your Claude Code use, CC0 sprites (`sprites.json`), moods, its screen |
 | `decide.py` | The decision model: effort and model tier per message; `decider.bin` holds its weights |
 | `browser.py` | The text browser: fetch, HTML to Markdown, search, history |

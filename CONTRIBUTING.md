@@ -1,14 +1,21 @@
 # Contributing
 
-Thanks for looking. ccsm is small on purpose — standard library only, no runtime
-dependencies, seven modules.
+Thanks for looking. ccsm is small on purpose: one runtime dependency (Textual, for the
+harness), and the classic manager and every subcommand are standard library only. The
+module map is in the [README](README.md#development).
 
 ## Running things
 
 ```sh
-python tests/test_ccsm.py          # or: python -m pytest tests
-python -m pyflakes ccsm tests
+pip install textual pyflakes
+python tests/test_ccsm.py          # the switcher, accounts and CLI
+python tests/test_harness.py       # the harness: fake agents, temp git repos
+python -m pyflakes ccsm tests      # CI runs this too, and it ignores `# noqa`
+python tools/bench_compact.py      # if you touch ccsm/compact.py: what handoff keeps
 ```
+
+CI runs both suites on Windows, macOS and Linux, Python 3.9 and 3.12. On 3.9, build
+Textual screens and widgets on the UI thread, not inside a `@work(thread=True)` worker.
 
 The suite needs no network, no Claude Code install, and no accounts. It pins
 `CCSM_RUNTIME` into a temp tree **before importing ccsm**, so no test can reach a real
@@ -23,7 +30,8 @@ on two real subscription accounts.
 - **A test that fails without it.** Especially for anything in `switcher.py` or
   `credentials.py` — that code moves live credentials around, and every guard there
   exists because something went wrong once.
-- **pyflakes clean**, and the existing style: no new dependencies, no speculative
+- **pyflakes clean**, and the existing style: no new runtime dependencies (Pillow and
+  textual-image stay optional, and tests must pass without them), no speculative
   abstractions, comments that say *why* rather than restating the code.
 
 ## Things that are load-bearing, not incidental
@@ -43,6 +51,12 @@ Please don't "simplify" these without reading why they exist:
 - **`clean_env` deliberately does not set `CLAUDE_CONFIG_DIR` for the default directory.**
   Setting it to `~/.claude` is *not* a no-op — it moves where Claude Code looks for
   `.claude.json` and loses the account identity and project history.
+
+- **Compaction never drops a negation.** `compact.py` keeps `not`, `no`, `never`,
+  `don't`, `only`, `unless` and the like whatever the budget: dropping one turns an
+  instruction around for the agent that takes the thread over.
+- **Pet sprites are CC0 only.** New ones go through `tools/build_sprites.py`, with their
+  source and licence in the commit and the README credits.
 
 ## Out of scope
 
